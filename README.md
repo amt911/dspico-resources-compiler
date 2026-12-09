@@ -37,7 +37,7 @@ Start the engine before you build: open Docker Desktop, or run `podman machine s
 On Windows, Docker Desktop must use Linux containers with the WSL 2 backend (its default).
 
 You also need an internet connection for the first build and several GB of free disk space (the build
-image alone is about 4.5 GB).
+image alone is roughly 4 to 5 GB).
 
 ## 2. Get this repository
 
@@ -217,7 +217,7 @@ the internet. Unblock it once, in the repository folder: `Unblock-File .\build.p
 ### Windows: `/bin/sh^M: bad interpreter` in WSL or Git Bash
 
 The scripts were checked out with Windows line endings, by a clone made before the repository had a
-`.gitattributes` file. Clone the repository again, or fix the existing clone (this discards local edits):
+`.gitattributes` file. Clone the repository again, or fix the existing clone (commit or copy away any local edits first: the last command discards them):
 
 ```
 git pull
@@ -230,7 +230,7 @@ git reset --hard
 ### Engine problems
 
 - **`no container engine found`** (exit code 2): install Docker or Podman, start it, and open a new terminal.
-- **The engine is not running**: Linux shows `Cannot connect to the Docker daemon`, Docker Desktop on Windows shows `error during connect ... dockerDesktopLinuxEngine`, Podman shows a connection error. Open Docker Desktop, or run `podman machine start` (Linux: `sudo systemctl start docker`).
+- **The engine is not running**: Linux shows `Cannot connect to the Docker daemon`, Docker Desktop on Windows shows an `error during connect` message, Podman shows a connection error. Open Docker Desktop, or run `podman machine start` (Linux: `sudo systemctl start docker`).
 - **`docker` is really Podman** (the `podman-docker` package on Linux): detected automatically, and your output files stay owned by you. To skip the detection, use `--engine podman`.
 - **Permission denied on Fedora or RHEL with Podman** (SELinux): the build script already relabels the folders it mounts. If it persists, check `ls -Z` on your `inputs/` and `outputs/` folders.
 - **`COPY --chmod` fails while the image builds**: your Docker is older than version 23. Update it, set `DOCKER_BUILDKIT=1`, or use Podman.
