@@ -29,9 +29,7 @@ def _bad_input(tmp_path: Path) -> None:
     p.write_bytes(b"wrong")
 
 
-def test_cli_verify_inputs_exit_codes(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_cli_verify_inputs_exit_codes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     args = _paths(tmp_path)
     assert cli.main([*args, "verify-inputs"], {}) == 0
     capsys.readouterr()
@@ -53,9 +51,7 @@ def test_cli_build_refuses_on_input_errors_before_any_step(
     assert list((tmp_path / "work").iterdir()) == []
 
 
-def test_cli_env_flags_map_to_required(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_cli_env_flags_map_to_required(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[tuple[bool, bool]] = []
 
     def fake_select(root: Path, *, require_wrfuxxed: bool, require_ntrboot: bool) -> None:
@@ -70,9 +66,7 @@ def test_cli_env_flags_map_to_required(
     assert seen == [(False, True), (True, False), (False, False)]
 
 
-def test_cli_default_subcommand_is_build(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_cli_default_subcommand_is_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ran: list[int] = []
 
     def fake_build(args: object, env: object) -> int:
@@ -134,9 +128,7 @@ def test_cli_interrupt_in_real_run_cleans_up_and_keeps_output(
     assert [p.name for p in (tmp_path / "outputs").iterdir()] == ["dspico"]
 
 
-def test_cli_keyboard_interrupt_exits_130(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_cli_keyboard_interrupt_exits_130(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def fail(ctx: BuildContext, **kw: object) -> None:
         raise KeyboardInterrupt
 

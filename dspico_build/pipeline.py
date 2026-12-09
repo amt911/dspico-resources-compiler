@@ -6,7 +6,8 @@ from pathlib import Path
 
 from dspico_build.context import BuildContext
 from dspico_build.inputs import InputReport
-from dspico_build.outputs import staged_output, write_build_info
+from dspico_build.outputs import staged_output
+from dspico_build.outputs import write_build_info as write_build_info  # patched by tests
 from dspico_build.steps import (
     bootloader,
     dldi,

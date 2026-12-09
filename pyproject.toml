@@ -21,6 +21,9 @@ target-version = "py311"
 select = ["E", "F", "W", "I", "B", "UP", "S"]
 
 [tool.ruff.lint.per-file-ignores]
+# runner.py is the one subprocess seam: every command is a list (no shell) built by the pipeline
+# from pinned lock data, never from user input.
+"dspico_build/runner.py" = ["S603"]
 "tests/**" = ["S101", "S603", "S607"]
 
 [tool.mypy]

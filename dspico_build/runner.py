@@ -50,9 +50,11 @@ class SubprocessRunner:
         except OSError as exc:
             raise BuildError(f"cannot start command: {shlex.join(cmd)}: {exc}") from exc
         lines: list[str] = []
-        assert proc.stdout is not None
-        with proc.stdout:
-            for line in proc.stdout:
+        stream = proc.stdout
+        if stream is None:
+            raise BuildError(f"cannot read the output of: {shlex.join(cmd)}")
+        with stream:
+            for line in stream:
                 print(line, end="", flush=True)
                 lines.append(line)
         returncode = proc.wait()

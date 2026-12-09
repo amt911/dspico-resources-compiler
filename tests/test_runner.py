@@ -27,7 +27,11 @@ def test_check_false_returns_code() -> None:
 
 def test_fake_runner_records_and_runs_effect(tmp_path: Path) -> None:
     fake = FakeRunner()
-    fake.on(["make", "build"], stdout="ok", effect=lambda cwd: (tmp_path / "a.nds").write_text("x"))
+
+    def make_artifact(cwd: Path | None) -> None:
+        (tmp_path / "a.nds").write_text("x")
+
+    fake.on(["make", "build"], stdout="ok", effect=make_artifact)
     fake.on(["git", "fail"], returncode=2)
     result = fake.run(["make", "build", "-j2"], cwd=tmp_path)
     assert result.stdout == "ok"
