@@ -29,7 +29,7 @@ def test_base_pinned_by_digest() -> None:
 
 
 def test_stage_graph_and_last_stage_is_app() -> None:
-    assert _stages() == ["base", "test", "toolchain", "app"]
+    assert _stages() == ["base", "test", "blocksds", "toolchain", "app"]
     assert re.search(r"^FROM\s+toolchain\s+AS\s+app", DOCKERFILE, re.MULTILINE)
 
 
@@ -49,15 +49,25 @@ def test_layer_hygiene_no_recursive_chmod_or_chown_layers() -> None:
     assert offenders == []
 
 
-def test_pacman_cache_cleared_in_install_layer() -> None:
-    install = [
-        line
-        for line in DOCKERFILE.splitlines()
-        if "blocksds-toolchain toolchain-llvm-teak-llvm" in line
-    ]
-    assert len(install) == 1
-    assert "pacman/cache" in install[0] or "-Scc" in install[0]
-    assert "find /opt/wonderful ! -perm -o+r" in install[0]
+def test_blocksds_stage_pinned_by_index_digest() -> None:
+    match = re.search(r"^FROM\s+(\S+)\s+AS\s+blocksds\b", DOCKERFILE, re.MULTILINE)
+    assert match is not None
+    assert re.fullmatch(
+        r"docker\.io/skylyrac/blocksds:slim-v1\.20\.0@sha256:[0-9a-f]{64}", match.group(1)
+    )
+
+
+def test_toolchain_copies_wonderful_from_the_blocksds_stage() -> None:
+    assert "COPY --from=blocksds /opt/wonderful /opt/wonderful" in DOCKERFILE
+
+
+def test_no_wonderful_bootstrap_or_pacman_left() -> None:
+    assert "wf-bootstrap" not in DOCKERFILE
+    assert "wf-pacman" not in DOCKERFILE
+
+
+def test_world_readable_assertion_kept() -> None:
+    assert "find /opt/wonderful ! -perm -o+r" in DOCKERFILE
 
 
 def test_app_entrypoint_and_env() -> None:
