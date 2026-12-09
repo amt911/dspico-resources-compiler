@@ -1,0 +1,11 @@
+# Every text file is checked out with LF on every OS. Git for Windows defaults to
+# core.autocrlf=true, which would turn build.sh into CRLF and break it in WSL / Git Bash
+# ("/bin/sh^M: bad interpreter"). PowerShell 5.1 and 7 read LF scripts fine.
+* text=auto eol=lf
+*.png binary
+*.nds binary
+*.uf2 binary
+*.bin binary
+*.rom binary
+*.firm binary
+*.gcd binary

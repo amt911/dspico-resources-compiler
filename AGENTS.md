@@ -175,6 +175,7 @@ before you write**.
 - **New packages or cloned repos: ask first, then add** — an apt package, a new base image, a new `git clone` source or a new dependency changes the supply-chain surface; ask (what, why) and wait for the go-ahead.
 - **Lint before committing** — `scripts/gate.sh unit`; `scripts/gate.sh pwsh` when `build.ps1` changes; `docker build` of the app image when the `Dockerfile` or `dspico_build/` changes.
 - **No stacked PRs; no silent "last one wins"** — a name collision or a duplicate input is an error, as in the SD assembly.
+- **README is for users, on every OS** — every command a user runs appears for both shells (`./build.sh` and `.\build.ps1`, POSIX `VAR=x` and PowerShell `$env:VAR`), jargon is in its glossary, and contributor material (gates, pins, internals) goes in `docs/CONTRIBUTING.md`. Keep `.gitattributes` forcing LF (`tests/test_line_endings.py`).
 - **Don't edit `CLAUDE.md`** — it only imports this file.
 
 ## Git & GitHub

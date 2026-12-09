@@ -69,3 +69,12 @@ zero file as `ntrboot/boot9strap_ntr.firm` converts without error and fills `rom
 build exits 0 with every slot named in `BUILD_INFO.json`. So the integration gate covers the firm path
 with a stand-in (`test_build_with_ntrboot_firm_and_gcd`), and also means a build succeeding says nothing
 about the firm being genuine: only its SHA-1 warning and the hardware run do.
+
+## Line endings on Windows checkouts
+
+Git for Windows installs with `core.autocrlf=true`, so without a `.gitattributes` every text file is
+checked out with CRLF. `build.sh`, `scripts/gate.sh`, `tests/integration/run.sh` and the extensionless
+`tests/launchers/fake-engine` then fail in WSL or Git Bash with `/bin/sh^M: bad interpreter`.
+`.gitattributes` forces LF for every text file on every OS (`* text=auto eol=lf`; PowerShell 5.1 and 7
+read LF scripts fine). `tests/test_line_endings.py` fails if a script with a shebang is not covered or
+contains CRLF.

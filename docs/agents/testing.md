@@ -12,7 +12,7 @@ Everything runs in containers; the host needs only Docker or Podman. Never insta
 | --- | --- | --- |
 | `unit` | `shellcheck` (build.sh, gate.sh, integration and pwsh runners), `ruff check`, `ruff format --check`, `mypy --strict dspico_build tests`, `pytest --cov` with total coverage >= 80 %, then `scripts/coverage_floor.py` (>= 90 % per file on `inputs.py`, `lock.py`, `outputs.py`, `steps/sd_card.py`) | engine |
 | `mutation` | `mutmut` over `inputs.py`, `lock.py`, `outputs.py`, `sources.py`, `steps/`; score >= 60 % (see the last run for the score). Long | engine, 5 GiB |
-| `integration` | `tests/integration/run.sh`: the real `./build.sh` against the app image, stub inputs only. 5 cases, including a full stub build to `[8/8]` (about 5 minutes with a warm cache) | engine, network |
+| `integration` | `tests/integration/run.sh`: the real `./build.sh` against the app image, stub inputs only. 7 cases, including full stub builds to `[8/8]` (plain, WRFUxxed + ntrboot gcd-only, ntrboot firm + gcd) (about 5 minutes with a warm cache) | engine, network |
 | `pwsh` | `build.ps1` tests and PSScriptAnalyzer in a pinned PowerShell image | engine, network |
 | `all` | unit, pwsh, integration, mutation | everything |
 
