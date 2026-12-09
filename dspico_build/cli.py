@@ -1,6 +1,7 @@
 """Command line: build, verify-inputs, update-lock and clean."""
 
 import argparse
+import os
 import secrets
 import shutil
 import sys
@@ -70,6 +71,7 @@ def _build(args: argparse.Namespace, env: Mapping[str, str]) -> int:
     for note in features.notes:
         print(note)
     run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{secrets.token_hex(3)}"
+    lock = load_lock(args.lock)  # everything that can fail comes before the work dir exists
     work = args.work / run_id
     work.mkdir(parents=True)
     ctx = BuildContext(
@@ -77,7 +79,7 @@ def _build(args: argparse.Namespace, env: Mapping[str, str]) -> int:
         stage=work,
         work=work,
         cache=args.cache,
-        lock=load_lock(args.lock),
+        lock=lock,
         features=features,
         runner=SubprocessRunner(),
     )
@@ -110,8 +112,6 @@ def _clean(args: argparse.Namespace) -> int:
 
 def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> int:
     if env is None:
-        import os
-
         env = os.environ
     args = _parser().parse_args(list(sys.argv[1:] if argv is None else argv) or ["build"])
     try:

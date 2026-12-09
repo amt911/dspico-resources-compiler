@@ -47,8 +47,10 @@ def test_build_info_written_on_success(
     assert info["toolchain"] == "tc-1"
     assert (out_root / "marker").read_text() == "ok"
     assert not ctx.work.exists()
-    err = capsys.readouterr().err + capsys.readouterr().out
-    assert err == "" or "[1/8]" in err
+    out = capsys.readouterr().out
+    assert [line for line in out.splitlines() if line.startswith("[")] == [
+        f"[{i}/8] {n}" for i, n in enumerate(NAMES, start=1)
+    ]
 
 
 def test_step_logging(
@@ -63,18 +65,78 @@ def test_step_logging(
     assert "[8/8] sd_card" in out
 
 
-def test_failing_step_keeps_previous_output_and_removes_work(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def boom(ctx: BuildContext) -> None:
-        raise BuildError("boom")
+def _assert_failed_cleanly(ctx: BuildContext, out_root: Path) -> None:
+    assert (out_root / "previous").read_text() == "keep"
+    assert not (out_root / "BUILD_INFO.json").exists()
+    assert not (out_root / "marker").exists()
+    assert not ctx.work.exists()
+    leftovers = [p.name for p in out_root.parent.iterdir() if p.name.startswith(".dspico-")]
+    assert leftovers == []
 
-    monkeypatch.setattr(pipeline, "STEPS", (("a", lambda c: None), ("b", boom)))
+
+def _previous(tmp_path: Path) -> Path:
     out_root = tmp_path / "outputs" / "dspico"
     out_root.mkdir(parents=True)
     (out_root / "previous").write_text("keep")
+    return out_root
+
+
+@pytest.mark.parametrize("fail_at", range(len(NAMES)))
+def test_failing_step_keeps_previous_output_and_removes_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail_at: int
+) -> None:
+    def ok(ctx: BuildContext) -> None:
+        (ctx.stage / "marker").write_text("x")
+
+    def boom(ctx: BuildContext) -> None:
+        (ctx.stage / "marker").write_text("x")
+        raise BuildError("boom")
+
+    steps = tuple((n, boom if i == fail_at else ok) for i, n in enumerate(NAMES))
+    monkeypatch.setattr(pipeline, "STEPS", steps)
+    out_root = _previous(tmp_path)
     ctx = _ctx(tmp_path)
     with pytest.raises(BuildError, match="boom"):
         pipeline.run_build(ctx, out_root=out_root, report=InputReport(), toolchain="t")
-    assert (out_root / "previous").read_text() == "keep"
-    assert not ctx.work.exists()
+    _assert_failed_cleanly(ctx, out_root)
+
+
+def test_write_build_info_failure_keeps_previous_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def ok(ctx: BuildContext) -> None:
+        (ctx.stage / "marker").write_text("x")
+
+    def bad_info(*args: object, **kwargs: object) -> Path:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(pipeline, "STEPS", tuple((n, ok) for n in NAMES))
+    monkeypatch.setattr(pipeline, "write_build_info", bad_info)
+    out_root = _previous(tmp_path)
+    ctx = _ctx(tmp_path)
+    with pytest.raises(OSError, match="disk full"):
+        pipeline.run_build(ctx, out_root=out_root, report=InputReport(), toolchain="t")
+    _assert_failed_cleanly(ctx, out_root)
+
+
+def test_build_info_is_in_stage_before_the_swap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = pipeline.write_build_info
+    seen: dict[str, bool] = {}
+
+    def spy(stage: Path, *args: object, **kwargs: object) -> Path:
+        # the previous output is still live: the swap has not happened yet
+        seen["previous_live"] = (out_root / "previous").exists()
+        seen["stage_is_staging"] = stage.name.startswith(".dspico-staging-")
+        return real(stage, *args, **kwargs)  # type: ignore[arg-type]
+
+    def ok(ctx: BuildContext) -> None:
+        (ctx.stage / "marker").write_text("x")
+
+    monkeypatch.setattr(pipeline, "STEPS", tuple((n, ok) for n in NAMES))
+    monkeypatch.setattr(pipeline, "write_build_info", spy)
+    out_root = _previous(tmp_path)
+    pipeline.run_build(_ctx(tmp_path), out_root=out_root, report=InputReport(), toolchain="t")
+    assert seen == {"previous_live": True, "stage_is_staging": True}
+    assert (out_root / "marker").exists() and (out_root / "BUILD_INFO.json").exists()

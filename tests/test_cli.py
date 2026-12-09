@@ -108,6 +108,32 @@ def test_cli_oserror_is_converted_without_traceback(
     assert "Traceback" not in err
 
 
+def test_cli_bad_lock_exits_1_and_leaves_no_work_dir(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = [a for a in _paths(tmp_path) if not a.startswith("--lock")]
+    assert cli.main([*args, f"--lock={tmp_path / 'nope.json'}", "build"], {}) == 1
+    assert "ERROR:" in capsys.readouterr().err
+    assert list((tmp_path / "work").iterdir()) == []
+
+
+def test_cli_interrupt_in_real_run_cleans_up_and_keeps_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupt(ctx: BuildContext) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(pipeline, "STEPS", (("a", interrupt),))
+    args = _paths(tmp_path)
+    prev = tmp_path / "outputs" / "dspico"
+    prev.mkdir()
+    (prev / "previous").write_text("keep")
+    assert cli.main([*args, "build"], {}) == 130
+    assert (prev / "previous").read_text() == "keep"
+    assert list((tmp_path / "work").iterdir()) == []
+    assert [p.name for p in (tmp_path / "outputs").iterdir()] == ["dspico"]
+
+
 def test_cli_keyboard_interrupt_exits_130(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
