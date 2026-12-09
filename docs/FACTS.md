@@ -38,7 +38,7 @@ Wrong fixed size is an error; an unknown SHA-1 is a warning. NTR Blowfish (`bios
 
 ntrboot and WRFUxxed turn on when their inputs are present. `--ntrboot` / `--wrfuxxed` make the input
 required (missing is an error); `ENABLE_NTRBOOT=1` / `ENABLE_WRFUXXED=1` mean the same flags. A partial
-ntrboot set warns and builds what it can.
+ntrboot set (firm only, or gcd only) warns, in the log and in `BUILD_INFO.json` `warnings`, and builds what it can.
 
 ## Firmware ROM slots (`dspico_build/steps/firmware.py`)
 

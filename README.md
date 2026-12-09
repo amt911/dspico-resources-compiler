@@ -58,7 +58,7 @@ Both are decided by which inputs are present:
   and/or `default.gcd` present enables ntrboot. Nothing present, nothing built, no error.
 - **Required.** `--wrfuxxed` / `--ntrboot` (or `ENABLE_WRFUXXED=1` / `ENABLE_NTRBOOT=1`) demand the input:
   `./build.sh -- build --ntrboot` fails with `--ntrboot requires ... neither is present` when it is missing.
-- **Partial ntrboot set.** Only one of the two files builds what it can and says so in the log.
+- **Partial ntrboot set.** Only one of the two files builds what it can, prints a `warning: partial ntrboot set: ...` line (firm only: no DSi ntrboot; gcd only: served on DSi and 3DS) and records it in `BUILD_INFO.json` `warnings`.
 
 **One firmware, not three.** The firmware (the edo9300 fork) has ROM slots, and the build fills them from
 your inputs; `DSpico.uf2` then serves normal play and ntrboot. There is no separate ntrboot `.uf2` to
@@ -71,7 +71,7 @@ flash and flash back.
 | `roms/ntrboot.nds` | `boot9strap_ntr.firm`, converted with [firm-to-nds](https://github.com/amt911/firm-to-nds); if only `default.gcd` is present, `default.gcd` goes here and is served on both DSi and 3DS |
 | `roms/ntrbootdsi.nds` | `default.gcd`, when `boot9strap_ntr.firm` is present too |
 
-`outputs/dspico/BUILD_INFO.json` records which features were enabled. DSi ntrboot needs the
+`outputs/dspico/BUILD_INFO.json` records which features were enabled, the warnings and the `firmware_slots` (slot to source) used. DSi ntrboot needs the
 DSpico powered over USB so the firmware is up before the DSi starts its ntrboot sequence.
 
 ## Commands
@@ -113,8 +113,8 @@ in [docs/FINDINGS.md](docs/FINDINGS.md).
 
 ```
 outputs/dspico/
-├── BUILD_INFO.json         # commits, input hashes, features, toolchain
-├── dldi/DSpico.dldi
+├── BUILD_INFO.json         # commits, input hashes, features, warnings, firmware slots, toolchain
+├── dldi/                   # the built .dldi driver
 ├── bootloader/BOOTLOADER.nds
 ├── encryptor/default.nds   # encrypted bootloader
 ├── wrfuxxed/               # only when WRFUxxed is built

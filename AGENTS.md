@@ -116,7 +116,7 @@ Timing-dependent runs also respect the shared CPU lock in the user's global inst
 - **Nothing copyrighted enters git, an image layer, a log or a fixture**: no BIOS dumps (`biosnds7.rom`,
   `biosdsi7.rom`), Blowfish tables, `boot9strap_ntr.firm`, `default.gcd`, WRFU ROM, no encrypted or
   converted ROMs, no screenshots of them. The user supplies them in `inputs/` (git-ignored except
-  `.gitkeep`); `.dockerignore` keeps `inputs/` and `outputs/` out of the build context. Fixtures are
+  `.gitkeep`; `outputs/` is git-ignored too — keep it that way); `.dockerignore` keeps `inputs/` and `outputs/` out of the build context. Fixtures are
   synthetic bytes.
 - **Inputs are verified by hash, not by name**: size is enforced where it is fixed, SHA-1 against the
   known dumps ([FACTS](docs/FACTS.md)); an unknown hash is a loud warning, a wrong size an error. Logs name
@@ -134,8 +134,8 @@ Details: [testing.md](docs/agents/testing.md). The binding lines:
 - **Static analysis and types first**: `ruff`, `ruff format`, `mypy --strict`, `shellcheck`, PSScriptAnalyzer.
 - **TDD for `dspico_build/`**: the failing test first, seen failing; synthetic fixtures; side effects through the `Runner` seam; launchers tested with a fake engine.
 - **Gates**: `scripts/gate.sh unit` (coverage >= 80 %, >= 90 % per file on inputs/lock/outputs/sd_card),
-  `mutation` (>= 60 %, last 83.3 %), `integration` (5 stub cases, full build to `[8/8]`), `pwsh`. Run `unit` before every commit.
-- **Keep failures loud**: every failure is a `BuildError` (exit 1) naming the missing or bad thing; no `|| true`, no bare `except`; launcher failures exit 2. Every guard has a test that makes it fire.
+  `mutation` (floor 60 %; see the last run for the score), `integration` (5 stub cases, full build to `[8/8]`), `pwsh`. Run `unit` before every commit.
+- **Keep failures loud**: every failure is a `BuildError` (exit 1) naming the missing or bad thing; no `|| true`, no bare `except`; no engine or bad launcher option exit 2, a missing inputs directory exit 1. Every guard has a test that makes it fire.
 - **Claim exactly what you verified**: gates green, stub build reaches `[8/8]` and guards fire is a real
   result and it is not "it boots". A stub-key build is non-bootable; hand the user
   [HARDWARE-CHECKLIST](docs/HARDWARE-CHECKLIST.md) and let them report. Never claim a Windows run: `build.ps1`
@@ -183,4 +183,4 @@ before you write**.
 - **Never push** *(default)* — no `git push` under any circumstance, and absolutely never `git push --force` / `--force-with-lease`. Leave pushing to the user. **Exception:** when **"modo desatendido"** is active, you may push the feature branches you create (never `main`/protected branches, never force) so PRs are ready for review.
 - **Never merge — no permission** — you do NOT have permission to merge anything into any branch, nor to merge any pull request. No `git merge`, no fast-forward integration, no `gh pr merge`. Leave every merge (branches and PRs alike) to the user. This holds in every mode, **including "modo desatendido"**.
 - **GitHub via `gh`** — if the `gh` CLI is available, you may open pull requests, issues, and similar (comments, labels, etc.). These don't require pushing on your part beyond what `gh` itself does for an already-pushed branch.
-- **Every PR must include a manual test plan** — when opening a PR, add a **How to test manually** section describing the exact steps to exercise the change by hand. For this repo that means: the exact command (`./build_resources.sh`, with any `ENABLE_WRFUXXED=1` / `ENABLE_NTRBOOT=1` flags), what must be present in `inputs/blowfish/` first, and the expected result (build finishes; `outputs/dspico/sd_card/` contains `_picoboot.nds` and `_pico/`). Include any setup (which input files, which feature flags) and the edge/error cases to check (missing Blowfish table, missing optional input).
+- **Every PR must include a manual test plan** — when opening a PR, add a **How to test manually** section with the exact steps. For this repo: put your own inputs in `inputs/` (one NTR Blowfish source, `blowfish/biosnds7.rom` or `ntrBlowfish.bin`, is required; `wrfuxxed/` and `ntrboot/` are optional); run `./build.sh` (Windows: `.\build.ps1`), adding `-- build --ntrboot` / `-- build --wrfuxxed` to require a variant. Expected result: the log reaches `[8/8] sd_card` with exit 0 and `outputs/dspico/sd_card/` contains `_picoboot.nds` and `_pico/`. Edge cases to list: a wrong-size or missing BIOS (`./build.sh -- verify-inputs` errors), `--ntrboot` with no ntrboot input (exit 1), and a failed run leaving the previous `outputs/dspico` intact.
