@@ -20,13 +20,20 @@ README, a DS / DS Lite / DSi / 3DS as listed per line. Write the commit from
   slot 1, power on. Expected: Pico Launcher appears and lists a ROM from `roms/`.
 - [ ] **A game starts from the launcher.** Pick a `.nds` ROM. Expected: it boots (this exercises
   `_pico/picoLoader7.bin` and `picoLoader9.bin` and the DLDI driver reading the SD).
-- [ ] **DSi/3DS ntrboot detection** *(only if you built with `inputs/ntrboot/`)*. DSpico powered by USB
-  first, then the console started with the ntrboot sequence. Expected: the 3DS (with
+- [ ] **ntrboot path** *(only if `inputs/ntrboot/` holds `boot9strap_ntr.firm` and/or `default.gcd`)*.
+  Build with `./build.sh -- build --ntrboot`. In `outputs/dspico/BUILD_INFO.json`, `features` says
+  `ntrboot_3ds` / `ntrboot_dsi` as expected and `firmware_slots` names the ntrboot slot(s):
+  `roms/ntrboot.nds` (from the converted `boot9strap_ntr.firm`, or from `default.gcd` when that is the
+  only file) and `roms/ntrbootdsi.nds` (from `default.gcd`, when both files are present). Then DSpico
+  powered by USB first and the console started with the ntrboot sequence. Expected: the 3DS (with
   `boot9strap_ntr.firm`) or the DSi (with `default.gcd`) runs the ntrboot payload as in
   [3ds.hacks.guide](https://3ds.hacks.guide/ntrboot) / [dsi.cfw.guide](https://dsi.cfw.guide/). If you
-  supplied only `default.gcd`, check both consoles: that ROM is served on both.
-- [ ] **WRFUxxed** *(only if you built with `inputs/wrfuxxed/dsimode.nds`)*. Unmodified DSi or 3DS,
-  DSpico in slot 1. Expected: the exploit runs and Pico Launcher auto-boots.
+  supplied only `default.gcd`, the build warns (`partial ntrboot set`) and that ROM is served on both
+  consoles: check both.
+- [ ] **WRFUxxed path** *(only if `inputs/wrfuxxed/dsimode.nds` is present)*. Build with
+  `./build.sh -- build --wrfuxxed`. `outputs/dspico/wrfuxxed/uartBufv060.bin` exists, and
+  `firmware_slots` in `BUILD_INFO.json` lists `roms/dsimode.nds` and `data/uartBufv060.bin`. Then an
+  unmodified DSi or 3DS, DSpico in slot 1. Expected: the exploit runs and Pico Launcher auto-boots.
 - [ ] **Normal play still works after ntrboot.** The same `DSpico.uf2` serves play and ntrboot; check
   the launcher still boots after a ntrboot run.
 

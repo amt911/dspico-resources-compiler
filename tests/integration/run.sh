@@ -117,6 +117,80 @@ test_build_completes_with_stubs() {
 	pass "$name"
 }
 
+# The feature paths on the real pinned upstream: WRFUxxed plus a gcd-only ntrboot set. Zero-filled
+# stand-ins again, so nothing here boots; this proves the variant steps run, the firmware slots are
+# filled as documented and BUILD_INFO.json says so.
+test_build_with_wrfuxxed_and_ntrboot_gcd() {
+	name=test_build_with_wrfuxxed_and_ntrboot_gcd
+	fresh_dirs variants
+	mkdir -p "$DSPICO_INPUTS/wrfuxxed" "$DSPICO_INPUTS/ntrboot"
+	head -c 65536 /dev/zero >"$DSPICO_INPUTS/wrfuxxed/dsimode.nds"
+	head -c 65536 /dev/zero >"$DSPICO_INPUTS/ntrboot/default.gcd"
+	run_build -- build --wrfuxxed --ntrboot
+	if [ "$status" -ne 0 ]; then
+		fail "$name" "exit $status, expected 0; see the tail below"
+		tail -n 25 "$log"
+		return
+	fi
+	if ! has "\\[8/8\\] sd_card"; then
+		fail "$name" "log lacks step [8/8] sd_card"
+		return
+	fi
+	out="$DSPICO_OUTPUTS/dspico"
+	info="$out/BUILD_INFO.json"
+	for rel in wrfuxxed/uartBufv060.bin firmware/DSpico.uf2 sd_card/_picoboot.nds; do
+		if [ ! -s "$out/$rel" ]; then
+			fail "$name" "missing or empty output: $rel"
+			return
+		fi
+	done
+	for want in '"wrfuxxed": true' '"ntrboot_3ds": false' '"ntrboot_dsi": true' \
+		'partial ntrboot set: default.gcd without boot9strap_ntr.firm' \
+		'"roms/ntrboot.nds": "ntrboot/default.gcd"' \
+		'"roms/dsimode.nds": "wrfuxxed/dsimode.nds"' \
+		'"data/uartBufv060.bin": "built WRFUxxed payload"'; do
+		if ! grep -q -F -- "$want" "$info"; then
+			fail "$name" "BUILD_INFO.json lacks: $want"
+			return
+		fi
+	done
+	pass "$name"
+}
+
+# Both ntrboot inputs: firm_to_nds accepts a zero-filled stand-in for the firm (checked against the
+# pinned upstream), so the converted slot and the DSi slot can both be asserted.
+test_build_with_ntrboot_firm_and_gcd() {
+	name=test_build_with_ntrboot_firm_and_gcd
+	fresh_dirs ntrboot_both
+	mkdir -p "$DSPICO_INPUTS/ntrboot"
+	head -c 4096 /dev/zero >"$DSPICO_INPUTS/ntrboot/boot9strap_ntr.firm"
+	head -c 65536 /dev/zero >"$DSPICO_INPUTS/ntrboot/default.gcd"
+	run_build -- build --ntrboot
+	if [ "$status" -ne 0 ]; then
+		fail "$name" "exit $status, expected 0; see the tail below"
+		tail -n 25 "$log"
+		return
+	fi
+	if ! has "\\[8/8\\] sd_card"; then
+		fail "$name" "log lacks step [8/8] sd_card"
+		return
+	fi
+	info="$DSPICO_OUTPUTS/dspico/BUILD_INFO.json"
+	for want in '"ntrboot_3ds": true' '"ntrboot_dsi": true' '"wrfuxxed": false' \
+		'"roms/ntrboot.nds": "ntrboot/boot9strap_ntr.firm (converted)"' \
+		'"roms/ntrbootdsi.nds": "ntrboot/default.gcd"'; do
+		if ! grep -q -F -- "$want" "$info"; then
+			fail "$name" "BUILD_INFO.json lacks: $want"
+			return
+		fi
+	done
+	if grep -q -F 'partial ntrboot set' "$info"; then
+		fail "$name" "a complete ntrboot set produced a partial-set warning"
+		return
+	fi
+	pass "$name"
+}
+
 # A failed run must leave the previous outputs alone.
 test_failed_build_keeps_previous_outputs() {
 	name=test_failed_build_keeps_previous_outputs
@@ -139,6 +213,8 @@ test_wrong_size_bios_fails_loudly
 test_required_ntrboot_without_inputs_fails
 test_failed_build_keeps_previous_outputs
 test_build_completes_with_stubs
+test_build_with_wrfuxxed_and_ntrboot_gcd
+test_build_with_ntrboot_firm_and_gcd
 
 if [ "$failures" -ne 0 ]; then
 	echo "$failures integration case(s) failed" >&2

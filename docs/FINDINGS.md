@@ -61,3 +61,11 @@ Passthrough arguments are escaped for the legacy native-argument rules of 5.1 an
 
 The `app` stage uses `COPY --chmod=a+rX`. Docker before 23 defaults to the classic builder, which
 rejects the flag. Fix: `DOCKER_BUILDKIT=1` or a current Docker. Podman and Docker 23+ are unaffected.
+
+## `firm_to_nds` accepts a zero-filled stub firm
+
+Checked 2026-12-09 against the pinned `firm-to-nds` on a full `--wrfuxxed --ntrboot` run: a 4096-byte
+zero file as `ntrboot/boot9strap_ntr.firm` converts without error and fills `roms/ntrboot.nds`; the
+build exits 0 with every slot named in `BUILD_INFO.json`. So the integration gate covers the firm path
+with a stand-in (`test_build_with_ntrboot_firm_and_gcd`), and also means a build succeeding says nothing
+about the firm being genuine: only its SHA-1 warning and the hardware run do.
