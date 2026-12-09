@@ -24,6 +24,8 @@ def enable_wrfuxxed_macro(cmakelists: Path) -> None:
 
 
 def _copy_slot(src: Path, dest: Path) -> None:
+    if not src.is_file():
+        raise BuildError(f"missing input for {dest.parent.name}/{dest.name}: {src}")
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(src, dest)
 
@@ -32,8 +34,9 @@ def place_roms(ctx: BuildContext, repo: Path) -> dict[str, str]:
     """Copy the ROMs into the firmware's `roms/` slots; returns slot -> source description."""
     roms = repo / "roms"
     roms.mkdir(exist_ok=True)
-    for stale in roms.glob("*.nds"):
-        stale.unlink()  # never serve an upstream placeholder ROM
+    for stale in roms.iterdir():
+        if stale.suffix.lower() == ".nds":
+            stale.unlink()  # never serve an upstream placeholder ROM
     slots: dict[str, str] = {}
 
     _copy_slot(ctx.need("encrypted_nds"), roms / "default.nds")
@@ -72,6 +75,8 @@ def place_roms(ctx: BuildContext, repo: Path) -> dict[str, str]:
 def run(ctx: BuildContext) -> None:
     ctx.need("encrypted_nds")  # fail before the (slow) checkout
     ctx.need("dldi")
+    if ctx.features.wrfuxxed:
+        ctx.need("wrfuxxed_bin")
     repo = checkout(ctx.lock["firmware"], ctx.cache, ctx.work, ctx.runner, submodules=True)
     if ctx.features.wrfuxxed:
         enable_wrfuxxed_macro(repo / "CMakeLists.txt")

@@ -18,7 +18,9 @@ def _component(name: str) -> Component:
     )
 
 
-def _ctx(tmp_path: Path, *, wrfuxxed_on: bool = False, f3ds: bool = False, dsi: bool = False):
+def _ctx(
+    tmp_path: Path, *, wrfuxxed_on: bool = False, f3ds: bool = False, dsi: bool = False
+) -> BuildContext:
     for d in ("inputs", "stage", "work", "cache"):
         (tmp_path / d).mkdir(exist_ok=True)
     ctx = BuildContext(
@@ -55,12 +57,18 @@ def _inputs(ctx: BuildContext, rel: str, data: bytes) -> None:
     p.write_bytes(data)
 
 
-def _patch_checkout(monkeypatch: pytest.MonkeyPatch, ctx: BuildContext) -> Path:
+def _patch_checkout(
+    monkeypatch: pytest.MonkeyPatch,
+    ctx: BuildContext,
+    seen: list[tuple[str, dict[str, object]]] | None = None,
+) -> Path:
     repo = _repo(ctx)
     f2n = ctx.work / "firm-to-nds"
     f2n.mkdir()
 
     def fake_checkout(component: Component, *a: object, **k: object) -> Path:
+        if seen is not None:
+            seen.append((component.name, dict(k)))
         return {"firmware": repo, "firm-to-nds": f2n}[component.name]
 
     monkeypatch.setattr(firmware, "checkout", fake_checkout)
@@ -96,7 +104,7 @@ def test_place_roms_plain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     assert sorted(p.name for p in (repo / "roms").glob("*.nds")) == ["default.nds"]
     assert (repo / "roms" / "default.nds").read_bytes() == b"ENC"
     assert not (repo / "roms" / "default.nds").is_symlink()
-    assert set(slots) == {"roms/default.nds"}
+    assert slots == {"roms/default.nds": "encrypted bootloader"}
     assert _fake(ctx).calls == []
 
 
@@ -120,10 +128,10 @@ def test_place_roms_both_ntrboot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     )
     assert _fake(ctx).calls == [(expected, None)]
     assert (repo / "roms" / "ntrbootdsi.nds").read_bytes() == b"GCD"
-    assert set(slots) == {
-        "roms/default.nds",
-        "roms/ntrboot.nds",
-        "roms/ntrbootdsi.nds",
+    assert slots == {
+        "roms/default.nds": "encrypted bootloader",
+        "roms/ntrboot.nds": "ntrboot/boot9strap_ntr.firm (converted)",
+        "roms/ntrbootdsi.nds": "ntrboot/default.gcd",
     }
 
 
@@ -133,7 +141,11 @@ def test_place_roms_gcd_only_goes_to_ntrboot_slot(
     ctx = _ctx(tmp_path, dsi=True)
     repo = _patch_checkout(monkeypatch, ctx)
     _inputs(ctx, "ntrboot/default.gcd", b"GCD")
-    firmware.place_roms(ctx, repo)
+    slots = firmware.place_roms(ctx, repo)
+    assert slots == {
+        "roms/default.nds": "encrypted bootloader",
+        "roms/ntrboot.nds": "ntrboot/default.gcd",
+    }
     assert (repo / "roms" / "ntrboot.nds").read_bytes() == b"GCD"
     assert not (repo / "roms" / "ntrbootdsi.nds").exists()
 
@@ -142,10 +154,16 @@ def test_place_roms_firm_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     ctx = _ctx(tmp_path, f3ds=True)
     repo = _patch_checkout(monkeypatch, ctx)
     _inputs(ctx, "ntrboot/boot9strap_ntr.firm", b"F")
-    _fake(ctx).on(
-        ["python3"], effect=lambda _c: (repo / "roms" / "ntrboot.nds").write_bytes(b"CONV")
-    )
-    firmware.place_roms(ctx, repo)
+
+    def convert(_cwd: Path | None) -> None:
+        (repo / "roms" / "ntrboot.nds").write_bytes(b"CONV")
+
+    _fake(ctx).on(["python3"], effect=convert)
+    slots = firmware.place_roms(ctx, repo)
+    assert slots == {
+        "roms/default.nds": "encrypted bootloader",
+        "roms/ntrboot.nds": "ntrboot/boot9strap_ntr.firm (converted)",
+    }
     assert (repo / "roms" / "ntrboot.nds").read_bytes() == b"CONV"
     assert not (repo / "roms" / "ntrbootdsi.nds").exists()
 
@@ -165,7 +183,12 @@ def test_wrfuxxed_slots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     ctx.artifacts["wrfuxxed_bin"] = ctx.stage / "wrfuxxed" / "uartBufv060.bin"
     ctx.artifacts["wrfuxxed_bin"].parent.mkdir()
     ctx.artifacts["wrfuxxed_bin"].write_bytes(b"UART")
-    firmware.place_roms(ctx, repo)
+    slots = firmware.place_roms(ctx, repo)
+    assert slots == {
+        "roms/default.nds": "encrypted bootloader",
+        "roms/dsimode.nds": "wrfuxxed/dsimode.nds",
+        "data/uartBufv060.bin": "built WRFUxxed payload",
+    }
     assert (repo / "roms" / "dsimode.nds").read_bytes() == b"DSI"
     assert (repo / "data" / "uartBufv060.bin").read_bytes() == b"UART"
 
@@ -210,3 +233,54 @@ def test_firmware_uf2_renamed_and_registered(
     assert (("bash", "compile.sh"), repo) in _fake(ctx).calls
     assert ctx.info["firmware_slots"] == {"roms/default.nds": "encrypted bootloader"}
     assert (repo / "CMakeLists.txt").read_text() == "#DSPICO_ENABLE_WRFUXXED\n"
+
+
+def test_run_enables_macro_and_uses_submodules_with_wrfuxxed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = _ctx(tmp_path, wrfuxxed_on=True)
+    seen: list[tuple[str, dict[str, object]]] = []
+    repo = _patch_checkout(monkeypatch, ctx, seen)
+    (repo / "CMakeLists.txt").write_text("  #DSPICO_ENABLE_WRFUXXED # c\n")
+    _inputs(ctx, "wrfuxxed/dsimode.nds", b"DSI")
+    uart = ctx.stage / "wrfuxxed" / "uartBufv060.bin"
+    uart.parent.mkdir()
+    uart.write_bytes(b"U")
+    ctx.artifacts["wrfuxxed_bin"] = uart
+
+    def build(_cwd: Path | None) -> None:
+        (repo / "build").mkdir()
+        (repo / "build" / "x.uf2").write_bytes(b"UF2")
+
+    _fake(ctx).on(["bash", "compile.sh"], effect=build)
+    firmware.run(ctx)
+    assert (repo / "CMakeLists.txt").read_text() == "  DSPICO_ENABLE_WRFUXXED # c\n"
+    assert ("firmware", {"submodules": True}) in seen
+
+
+def test_run_without_wrfuxxed_artifact_fails_before_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = _ctx(tmp_path, wrfuxxed_on=True)
+    seen: list[tuple[str, dict[str, object]]] = []
+    _patch_checkout(monkeypatch, ctx, seen)
+    with pytest.raises(BuildError, match="wrfuxxed_bin"):
+        firmware.run(ctx)
+    assert seen == []
+
+
+def test_missing_input_names_the_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = _ctx(tmp_path, dsi=True)
+    repo = _patch_checkout(monkeypatch, ctx)
+    with pytest.raises(BuildError, match=r"ntrboot/default\.gcd"):
+        firmware.place_roms(ctx, repo)
+
+
+def test_stale_roms_removed_case_insensitively(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = _ctx(tmp_path)
+    repo = _patch_checkout(monkeypatch, ctx)
+    (repo / "roms" / "Old.NDS").write_bytes(b"STALE")
+    firmware.place_roms(ctx, repo)
+    assert [p.name for p in (repo / "roms").iterdir()] == ["default.nds"]
