@@ -1,5 +1,6 @@
 #!/bin/sh
 # Host-side runner: the build.ps1 tests and PSScriptAnalyzer inside the pinned PowerShell image.
+# Needs network: the second command runs Install-Module PSScriptAnalyzer from the PowerShell Gallery.
 # Usage: tests/launchers/run_pwsh.sh   (engine: DSPICO_ENGINE, else podman, else docker)
 set -eu
 

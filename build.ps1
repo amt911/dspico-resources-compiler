@@ -7,7 +7,10 @@ Host launcher: builds the DSpico build image and runs the pipeline in it (Window
   .\build.ps1 test [pytest args...]
 Env: DSPICO_ENGINE, DSPICO_INPUTS (default .\inputs), DSPICO_OUTPUTS (default .\outputs),
      ENABLE_WRFUXXED, ENABLE_NTRBOOT (forwarded when set), DSPICO_SELINUX_PATH (test hook).
-Options come first; "--" ends them. Exit code is the engine's.
+Options come first ("-Engine podman" or "-Engine:podman", "-Rebuild" or "-Rebuild:$false"); "--" ends them.
+Exit code is the engine's. On Windows PowerShell 5.1 native argument passing mangles embedded double
+quotes, empty strings and trailing backslashes, so pipeline/pytest args are escaped for the Windows
+command line first (ConvertTo-WindowsArg); pwsh 7 passes them intact.
 #>
 $ErrorActionPreference = 'Stop'
 
@@ -24,6 +27,25 @@ function Test-Command([string]$Name) {
 function Test-OnWindows {
     $var = Get-Variable -Name IsWindows -ErrorAction SilentlyContinue
     ($null -eq $var) -or [bool]$var.Value
+}
+
+# Escapes one argument for the Windows command line (what 5.1 fails to do when starting a native exe).
+function ConvertTo-WindowsArg([string]$Arg) {
+    if ($Arg -eq '') { return '""' }
+    if ($Arg -notmatch '[\s"]') { return $Arg }
+    $escaped = [regex]::Replace($Arg, '(\\*)"', '$1$1\"')
+    if ($Arg -match '\s') {
+        $escaped = [regex]::Replace($escaped, '(\\+)$', '$1$1')
+        return '"' + $escaped + '"'
+    }
+    $escaped
+}
+
+# Arguments for the engine, escaped only where PowerShell 5.1 would mangle them.
+function Format-EngineArg([object[]]$Values) {
+    foreach ($v in $Values) {
+        if ($PSVersionTable.PSVersion.Major -lt 7) { ConvertTo-WindowsArg ([string]$v) } else { [string]$v }
+    }
 }
 
 # Directory as an absolute path; relative values resolve against the current location.
@@ -47,13 +69,27 @@ $Rebuild = $false
 $passArgs = @($args)
 while ($passArgs.Count -gt 0) {
     $first = [string]$passArgs[0]
-    if ($first -in '-Engine', '--engine') {
+    if ($first -match '^--?engine:(.+)$') {
+        $Engine = $Matches[1]
+        $passArgs = @($passArgs | Select-Object -Skip 1)
+    }
+    elseif ($first -in '-Engine', '--engine') {
         if ($passArgs.Count -lt 2) { Exit-Launcher '-Engine needs docker or podman' 2 }
         $Engine = [string]$passArgs[1]
         $passArgs = @($passArgs | Select-Object -Skip 2)
     }
     elseif ($first -in '-Rebuild', '--rebuild') {
+        # PowerShell splits "-Rebuild:$false" into "-Rebuild" and the boolean "False".
         $Rebuild = $true
+        $skip = 1
+        if (($passArgs.Count -ge 2) -and (([string]$passArgs[1]) -cin 'True', 'False')) {
+            $Rebuild = [string]$passArgs[1] -ceq 'True'
+            $skip = 2
+        }
+        $passArgs = @($passArgs | Select-Object -Skip $skip)
+    }
+    elseif ($first -match '^--?rebuild:(.*)$') {
+        $Rebuild = $Matches[1] -notin '$false', 'false', '0'
         $passArgs = @($passArgs | Select-Object -Skip 1)
     }
     elseif ($first -eq '--') {
@@ -77,7 +113,10 @@ else {
 # A "docker" that is really the podman shim must get podman behaviour.
 $isPodman = $Engine -like '*podman*'
 if (-not $isPodman) {
+    # 5.1 turns a native command's stderr into a terminating error under 'Stop' (the podman shim prints some).
+    $ErrorActionPreference = 'Continue'
     $banner = (& $Engine --version 2>&1 | Out-String).ToLowerInvariant()
+    $ErrorActionPreference = 'Stop'
     $isPodman = $banner.Contains('podman')
 }
 
@@ -87,7 +126,7 @@ if (-not $versionMatch) { Exit-Launcher 'cannot read the version from dspico_bui
 $Image = 'dspico-compiler:' + $versionMatch.Matches[0].Groups[1].Value
 
 if ($passArgs.Count -gt 0 -and $passArgs[0] -eq 'test') {
-    $pytestArgs = @($passArgs | Select-Object -Skip 1)
+    $pytestArgs = @(Format-EngineArg @($passArgs | Select-Object -Skip 1))
     & $Engine build --target test -t dspico-test $Repo
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & $Engine run --rm dspico-test python3 -m pytest @pytestArgs
@@ -164,7 +203,7 @@ foreach ($name in 'ENABLE_WRFUXXED', 'ENABLE_NTRBOOT') {
     if ($null -ne $value) { $runArgs.Add('-e'); $runArgs.Add("$name=$value") }
 }
 $runArgs.Add($Image)
-foreach ($a in $passArgs) { $runArgs.Add($a) }
+foreach ($a in @(Format-EngineArg $passArgs)) { $runArgs.Add($a) }
 
 & $Engine @runArgs
 exit $LASTEXITCODE

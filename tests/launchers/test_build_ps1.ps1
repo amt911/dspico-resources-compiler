@@ -46,7 +46,7 @@ function Set-FakeUname($L, [string]$System, [string]$Release) {
 
 # Runs build.ps1 in a child pwsh with a controlled environment; returns rc, output and the
 # engine calls the fake logged (each call: @(name, arg1, arg2, ...)).
-function Invoke-Launcher($L, [string[]]$Arguments = @(), [hashtable]$Env = @{}, [string]$Cwd = $null) {
+function Invoke-Launcher($L, [string[]]$Arguments = @(), [hashtable]$Env = @{}, [string]$Cwd = $null, [string]$Script = $BuildPs1) {
     $vars = @{
         PATH = "$($L.Bin):$SystemPath"; FAKE_LOG = $L.Log
         DSPICO_INPUTS = $L.Inputs; DSPICO_OUTPUTS = $L.Outputs
@@ -59,7 +59,7 @@ function Invoke-Launcher($L, [string[]]$Arguments = @(), [hashtable]$Env = @{}, 
     try {
         foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n, $null) }
         foreach ($k in $vars.Keys) { [Environment]::SetEnvironmentVariable($k, $vars[$k]) }
-        $out = & $Pwsh -NoProfile -File $BuildPs1 @Arguments 2>&1 | Out-String
+        $out = & $Pwsh -NoProfile -File $Script @Arguments 2>&1 | Out-String
         $rc = $LASTEXITCODE
     }
     finally {
@@ -89,9 +89,8 @@ function Test-Call($R, [string]$Sub) {
 function Remove-Launcher($L) { Remove-Item -Recurse -Force $L.Tmp }
 
 function Test-NoEngineExits2 {
-    if ((Get-Command docker -ErrorAction SilentlyContinue) -or (Get-Command podman -ErrorAction SilentlyContinue)) { return }
     $l = New-Launcher @()
-    $r = Invoke-Launcher $l @('--', 'verify-inputs')
+    $r = Invoke-Launcher $l @('--', 'verify-inputs') @{ PATH = $l.Bin }
     Assert-Equal $r.Rc 2 'exit code'
     Assert-True ($r.Out -match 'https://docs.docker.com/get-docker/') 'docker url missing'
     Assert-True ($r.Out -match 'https://podman.io/docs/installation') 'podman url missing'
@@ -275,7 +274,7 @@ function Test-RelativePathsBecomeAbsolute {
 function Test-MissingInputsDirFailsLoudly {
     $l = New-Launcher
     $r = Invoke-Launcher $l @('--', 'x') @{ DSPICO_INPUTS = (Join-Path $l.Tmp 'nope') }
-    Assert-True ($r.Rc -ne 0) 'must fail'
+    Assert-Equal $r.Rc 1 'exit code'
     Assert-True ($r.Out -match 'nope') 'message must name the path'
     Assert-True (-not (Test-Call $r 'run')) 'run must not happen'
     Remove-Launcher $l
@@ -367,6 +366,67 @@ function Test-TestSubcommandPropagatesExitCode {
     $l = New-Launcher
     Assert-Equal (Invoke-Launcher $l @('test') @{ FAKE_RC = '3' }).Rc 3 'exit code'
     Remove-Launcher $l
+}
+
+function Test-EngineOptionWithoutValueExits2 {
+    $l = New-Launcher
+    $r = Invoke-Launcher $l @('-Engine')
+    Assert-Equal $r.Rc 2 'exit code'
+    Assert-True ($r.Out -match 'needs docker or podman') 'message'
+    Assert-Equal $r.Calls.Count 0 'engine calls'
+    Remove-Launcher $l
+}
+
+function Test-ColonFormsAccepted {
+    $l = New-Launcher @('docker', 'podman')
+    $r = Invoke-Launcher $l @('-Engine:podman', '-Rebuild:$true', '--', 'x')
+    Assert-Equal ($r.Calls | ForEach-Object { $_[0] } | Select-Object -Unique) 'podman' 'engine'
+    Assert-True ((Get-Call $r 'build') -contains '--no-cache') '-Rebuild:$true must rebuild'
+    Remove-Item $l.Log
+    $r = Invoke-Launcher $l @('-Rebuild:$false', '--', 'x')
+    Assert-True (-not ((Get-Call $r 'build') -contains '--no-cache')) '-Rebuild:$false must not rebuild'
+    Remove-Launcher $l
+}
+
+function Test-UnknownOptionReachesRunAfterImage {
+    $l = New-Launcher
+    $run = Get-Call (Invoke-Launcher $l @('--bogus', 'x')) 'run'
+    Assert-Equal $run[-3..-1] @($Image, '--bogus', 'x') 'tail'
+    Remove-Launcher $l
+}
+
+function Test-UnreadableVersionFailsBeforeAnyBuild {
+    $l = New-Launcher
+    $fake = Join-Path $l.Tmp 'repo'
+    New-Item -ItemType Directory -Path (Join-Path $fake 'dspico_build') | Out-Null
+    Copy-Item $BuildPs1 $fake
+    Set-Content (Join-Path $fake 'dspico_build/__init__.py') '# no version here'
+    $r = Invoke-Launcher $l @('--', 'x') @{} $null (Join-Path $fake 'build.ps1')
+    Assert-Equal $r.Rc 1 'exit code'
+    Assert-True ($r.Out -match 'cannot read the version') 'message'
+    Assert-True (-not (Test-Call $r 'build')) 'no build'
+    Assert-True (-not (Test-Call $r 'run')) 'no run'
+    Remove-Launcher $l
+}
+
+# Loads one function out of build.ps1 without running the script.
+function Import-LauncherFunction([string]$Name) {
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($BuildPs1, [ref]$null, [ref]$null)
+    $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $Name }, $true)
+    Assert-True ($null -ne $fn) "$Name not defined in build.ps1"
+    $text = $fn.Extent.Text -replace '^function ', 'function global:'
+    . ([scriptblock]::Create($text))
+}
+
+function Test-WindowsArgEscaping {
+    Import-LauncherFunction 'ConvertTo-WindowsArg'
+    Assert-Equal (ConvertTo-WindowsArg 'plain') 'plain' 'plain'
+    Assert-Equal (ConvertTo-WindowsArg '') '""' 'empty'
+    Assert-Equal (ConvertTo-WindowsArg 'a "b c"') '"a \"b c\""' 'quotes and space'
+    Assert-Equal (ConvertTo-WindowsArg 'say"hi') 'say\"hi' 'quote without space'
+    Assert-Equal (ConvertTo-WindowsArg 'C:\path with space\') '"C:\path with space\\"' 'trailing backslash'
+    Assert-Equal (ConvertTo-WindowsArg 'a\"b c') '"a\\\"b c"' 'backslash before quote'
+    Assert-Equal (ConvertTo-WindowsArg 'C:\nospace\') 'C:\nospace\' 'backslashes left alone when unquoted'
 }
 
 function Test-Ps51Syntax {
