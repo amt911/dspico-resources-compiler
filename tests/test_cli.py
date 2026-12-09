@@ -204,3 +204,19 @@ def test_cli_help_and_toolchain_file(
     monkeypatch.setattr(cli, "TOOLCHAIN_FILE", f)
     assert cli.read_toolchain() == "gcc 1"
     capsys.readouterr()
+
+
+def test_cli_unreadable_toolchain_file_builds_with_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bad = tmp_path / "tc.txt"
+    bad.write_bytes(b"\xff\xfe\x80 not utf-8")
+    got: dict[str, object] = {}
+
+    def ok(ctx: BuildContext, **kw: object) -> None:
+        got["toolchain"] = kw["toolchain"]
+
+    monkeypatch.setattr(pipeline, "run_build", ok)
+    monkeypatch.setattr(cli, "TOOLCHAIN_FILE", bad)
+    assert cli.main([*_paths(tmp_path), "build"], {}) == 0
+    assert got["toolchain"] == "unknown"

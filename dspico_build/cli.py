@@ -21,9 +21,10 @@ _DEFAULT_LOCK = Path(__file__).resolve().parent.parent / "components.lock.json"
 
 
 def read_toolchain() -> str:
-    if TOOLCHAIN_FILE.is_file():
+    try:
         return TOOLCHAIN_FILE.read_text().strip() or "unknown"
-    return "unknown"
+    except (OSError, UnicodeDecodeError):
+        return "unknown"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -71,7 +72,9 @@ def _build(args: argparse.Namespace, env: Mapping[str, str]) -> int:
     for note in features.notes:
         print(note)
     run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{secrets.token_hex(3)}"
-    lock = load_lock(args.lock)  # everything that can fail comes before the work dir exists
+    # everything that can fail comes before the work dir exists
+    lock = load_lock(args.lock)
+    toolchain = read_toolchain()
     work = args.work / run_id
     work.mkdir(parents=True)
     ctx = BuildContext(
@@ -83,9 +86,7 @@ def _build(args: argparse.Namespace, env: Mapping[str, str]) -> int:
         features=features,
         runner=SubprocessRunner(),
     )
-    pipeline.run_build(
-        ctx, out_root=args.outputs / "dspico", report=report, toolchain=read_toolchain()
-    )
+    pipeline.run_build(ctx, out_root=args.outputs / "dspico", report=report, toolchain=toolchain)
     return 0
 
 
