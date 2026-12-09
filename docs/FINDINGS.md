@@ -78,3 +78,12 @@ checked out with CRLF. `build.sh`, `scripts/gate.sh`, `tests/integration/run.sh`
 `.gitattributes` forces LF for every text file on every OS (`* text=auto eol=lf`; PowerShell 5.1 and 7
 read LF scripts fine). `tests/test_line_endings.py` fails if a script with a shebang is not covered or
 contains CRLF.
+
+## The Debian base was pinned to the amd64 manifest, not the index
+
+The first CI run (2026-12-09) failed only on arm64 with `exec /bin/sh: exec format error` in the first
+`RUN`: the `FROM debian:bookworm-slim@sha256:311f7a...` digest was the amd64 image manifest, so an arm64
+builder got amd64 binaries. Fixed by pinning the multi-arch index digest (`sha256:e67eeead...`, whose
+amd64 entry is the same image as before). `tests/test_image_digests.py` (network, run by
+`scripts/gate.sh integration`) now asks Docker Hub that every pinned `FROM` digest is an index listing
+amd64 and arm64. This machine has no arm64 emulation, so only CI proves the arm64 build itself.
