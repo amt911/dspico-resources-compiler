@@ -1,5 +1,8 @@
 inputs
 outputs
 *.pyc
-__pycache__
+**/__pycache__
 .git
+.venv
+mutants
+graphify-out

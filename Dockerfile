@@ -1,3 +1,26 @@
+FROM debian:bookworm-slim@sha256:311f7a192fd9a92b165a86b32fa3aae9005b11849bfb1db2d4fd784559ee464f AS base
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+	 && apt-get install -y --no-install-recommends \
+		 python3 \
+		 python3-venv \
+		 ca-certificates \
+		 git \
+	 && rm -rf /var/lib/apt/lists/*
+
+FROM base AS test
+
+COPY requirements-test.txt /tmp/requirements-test.txt
+RUN python3 -m venv /opt/venv \
+	 && /opt/venv/bin/pip install --no-cache-dir -r /tmp/requirements-test.txt
+ENV PATH=/opt/venv/bin:$PATH
+
+COPY . /src
+WORKDIR /src
+CMD ["python3", "-m", "pytest"]
+
 FROM debian:bookworm
 
 ENV DEBIAN_FRONTEND=noninteractive
