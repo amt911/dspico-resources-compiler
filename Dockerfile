@@ -21,81 +21,88 @@ COPY . /src
 WORKDIR /src
 CMD ["python3", "-m", "pytest"]
 
-FROM debian:bookworm
+FROM base AS toolchain
 
-ENV DEBIAN_FRONTEND=noninteractive
+ARG TARGETARCH
+ARG DOTNET_VERSION=9.0.321
+ARG DOTNET_SHA512_AMD64=612bae8e90be6e69b65b904647b88a28d0d8c4d79ed4b208d9fdfa61ab34be57e6fd018ab46c3897dc08aad203380130e6af3e748f742a09aa11f8f189cab7e8
+ARG DOTNET_SHA512_ARM64=5b47e5f85c5841d1d189a264e133860d74307f48537232a03ac3bd39d2ba41413a87bf27d7a74579e175d7456932c0841718103d69e1ebcf6539cf463c0f14ef
 
 RUN apt-get update \
-	 && apt-get install -y --no-install-recommends \
-		 ca-certificates \
-		 curl \
-		 tar \
-		 bash \
-		 sudo \
-		 python3 \
-		 python3-pip \
-		 cmake \
-		 gcc-arm-none-eabi \
-		 libnewlib-arm-none-eabi \
-		 libstdc++-arm-none-eabi-newlib \
-		 build-essential \
-		 git \
-	 && rm -rf /var/lib/apt/lists/*
+	&& apt-get install -y --no-install-recommends \
+		cmake \
+		gcc-arm-none-eabi \
+		libnewlib-arm-none-eabi \
+		libstdc++-arm-none-eabi-newlib \
+		build-essential \
+		curl \
+		libicu72 \
+		libssl3 \
+		zlib1g \
+	&& rm -rf /var/lib/apt/lists/*
 
-# Create a non-root user to own /opt/wonderful as requested by the toolchain
-ARG USERNAME=builder
-ARG USER_UID=1000
-ARG USER_GID=1000
-RUN groupadd -g ${USER_GID} ${USERNAME} || true \
-	&& useradd -m -u ${USER_UID} -g ${USER_GID} -s /bin/bash ${USERNAME} || true
+# TARGETARCH is only set by buildx/buildah multi-platform builds; a plain build uses the host arch.
+RUN set -eux; \
+	arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+	case "$arch" in \
+		amd64) wf_arch=x86_64; dn_arch=x64; dn_sha="$DOTNET_SHA512_AMD64" ;; \
+		arm64) wf_arch=aarch64; dn_arch=arm64; dn_sha="$DOTNET_SHA512_ARM64" ;; \
+		*) echo "unsupported architecture: $arch" >&2; exit 1 ;; \
+	esac; \
+	echo "$wf_arch" > /tmp/wf_arch; \
+	curl -fsSL "https://builds.dotnet.microsoft.com/dotnet/Sdk/${DOTNET_VERSION}/dotnet-sdk-${DOTNET_VERSION}-linux-${dn_arch}.tar.gz" -o /tmp/dotnet.tgz; \
+	echo "${dn_sha}  /tmp/dotnet.tgz" | sha512sum -c -; \
+	mkdir -p /usr/share/dotnet; \
+	tar -xzf /tmp/dotnet.tgz -C /usr/share/dotnet; \
+	ln -sfn /usr/share/dotnet/dotnet /usr/local/bin/dotnet; \
+	rm /tmp/dotnet.tgz
 
-# Prepare /opt/wonderful and give ownership to the non-root user
-RUN mkdir -p /opt/wonderful \
-	&& chown -R ${USERNAME}:${USERNAME} /opt/wonderful
+# The wonderful toolchain wants a non-root owner for /opt/wonderful.
+RUN useradd -m -u 1000 -s /bin/bash builder \
+	&& mkdir -p /opt/wonderful \
+	&& chown builder:builder /opt/wonderful
 
-WORKDIR /home/${USERNAME}
-
-# Download and extract the wonderful bootstrap as the non-root user
-USER ${USERNAME}
-ENV WF_BOOTSTRAP_URL="https://wonderful.asie.pl/bootstrap/wf-bootstrap-x86_64.tar.gz"
-RUN curl -L "$WF_BOOTSTRAP_URL" -o /home/${USERNAME}/wf-bootstrap-x86_64.tar.gz \
-	&& cd /opt/wonderful \
-	&& tar xzvf /home/${USERNAME}/wf-bootstrap-x86_64.tar.gz
-
-# Update wf-pacman and install wf-tools as the non-root user (auto-accept prompts)
-# RUN yes | /opt/wonderful/bin/wf-pacman -Syu wf-tools
+USER builder
+WORKDIR /home/builder
+RUN set -eux; \
+	curl -fsSL "https://wonderful.asie.pl/bootstrap/wf-bootstrap-$(cat /tmp/wf_arch).tar.gz" -o wf-bootstrap.tar.gz; \
+	tar -xzf wf-bootstrap.tar.gz -C /opt/wonderful; \
+	rm wf-bootstrap.tar.gz
 RUN /opt/wonderful/bin/wf-pacman -Syu --noconfirm wf-tools
+RUN bash -c "source /opt/wonderful/bin/wf-env && wf-config repo enable blocksds"
+RUN bash -c "source /opt/wonderful/bin/wf-env && wf-pacman -Syu --noconfirm"
+RUN bash -c "source /opt/wonderful/bin/wf-env && wf-pacman -S --noconfirm blocksds-toolchain toolchain-llvm-teak-llvm"
 
-
-# Expose the toolchain environment for all shells by sourcing wf-env
+# The runtime user is arbitrary: everything the build reads must be world-readable.
 USER root
-RUN echo '. /opt/wonderful/bin/wf-env' > /etc/profile.d/wonderful.sh \
+RUN ln -sfn /opt/wonderful/thirdparty/blocksds /opt/blocksds \
+	&& chmod -R a+rX /opt/wonderful \
+	&& echo '. /opt/wonderful/bin/wf-env' > /etc/profile.d/wonderful.sh \
 	&& chmod 0644 /etc/profile.d/wonderful.sh
 
-# Run toolchain setup steps as the non-root user. Each RUN sources wf-env
-# so wf-* commands have the correct environment.
-USER ${USERNAME}
-# Use bash -lc so that wf-env is sourced with a supported shell
-RUN bash -lc "source /opt/wonderful/bin/wf-env && /opt/wonderful/bin/wf-pacman -Syu --noconfirm wf-tools"
-RUN bash -lc "source /opt/wonderful/bin/wf-env && /opt/wonderful/bin/wf-config repo enable blocksds"
-RUN bash -lc "source /opt/wonderful/bin/wf-env && /opt/wonderful/bin/wf-pacman -Syu --noconfirm"
-RUN bash -lc "source /opt/wonderful/bin/wf-env && /opt/wonderful/bin/wf-pacman -S --noconfirm blocksds-toolchain toolchain-llvm-teak-llvm"
-
-# Create a stable shortcut for blocksds in /opt (do this as root)
-USER root
-RUN ln -sfn /opt/wonderful/thirdparty/blocksds /opt/blocksds || true
-
-
-# Install Microsoft's package feed and the .NET 9 SDK
-RUN set -eux; \
-		curl -fsSL "https://packages.microsoft.com/config/debian/13/packages-microsoft-prod.deb" -o /tmp/packages-microsoft-prod.deb; \
-		dpkg -i /tmp/packages-microsoft-prod.deb; \
-		rm -f /tmp/packages-microsoft-prod.deb; \
-		apt-get update; \
-		apt-get install -y --no-install-recommends dotnet-sdk-9.0; \
-		rm -rf /var/lib/apt/lists/*;
-
+# What wf-env exports; the Python runner does not use a login shell.
+ENV WONDERFUL_TOOLCHAIN="/opt/wonderful" \
+	BLOCKSDS="/opt/wonderful/thirdparty/blocksds/core" \
+	BLOCKSDSEXT="/opt/wonderful/thirdparty/blocksds/external"
 ENV PATH="/opt/wonderful/bin:${PATH}"
 ENV DLDITOOL="/opt/wonderful/thirdparty/blocksds/core/tools/dlditool/dlditool"
 
-WORKDIR /dspico
+FROM toolchain AS app
+
+ENV HOME=/tmp/home \
+	DOTNET_CLI_HOME=/tmp/home \
+	NUGET_PACKAGES=/tmp/home/.nuget/packages \
+	DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+	PYTHONPATH=/opt/dspico \
+	PYTHONDONTWRITEBYTECODE=1
+
+RUN mkdir -p /tmp/home /work /cache \
+	&& chmod 1777 /tmp/home /work /cache
+
+COPY dspico_build /opt/dspico/dspico_build
+COPY components.lock.json /opt/dspico/components.lock.json
+RUN chmod -R a+rX /opt/dspico \
+	&& { wf-pacman -Q; dotnet --version; arm-none-eabi-gcc --version | head -1; } > /etc/dspico-toolchain.txt
+
+WORKDIR /work
+ENTRYPOINT ["python3", "-m", "dspico_build"]
