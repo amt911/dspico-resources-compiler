@@ -1,342 +1,180 @@
 # DSpico Resources Compiler
 
-Automated Docker-based build system for compiling all DSpico components and assembling the SD card structure.
+Builds every DSpico component (DLDI driver, bootloader, ROM encryptor, firmware, Pico Loader, Pico
+Launcher) inside a container and assembles a ready-to-copy SD card in `outputs/dspico/`. Works on
+Linux, macOS and Windows: the only thing you install is **Docker or Podman**. The build logic is a
+standard-library Python package that runs inside the image; `build.sh` and `build.ps1` are thin launchers.
 
-## Prerequisites
+## Quick start
 
-1. **Linux or WSL** environment
-2. **Docker** installed and running
-3. **Blowfish encryption tables** (see below)
+1. Install [Docker](https://docs.docker.com/get-docker/) or [Podman](https://podman.io/docs/installation).
+2. Put your own input files in `inputs/` (see [Inputs](#inputs); the build needs at least one NTR Blowfish source).
+3. Check them, then build:
 
-## Quick Start
+| OS | Check inputs | Build |
+| --- | --- | --- |
+| Linux, macOS, WSL | `./build.sh -- verify-inputs` | `./build.sh` |
+| Windows (PowerShell 5.1 or 7) | `.\build.ps1 -- verify-inputs` | `.\build.ps1` |
 
-### 1. Obtain Blowfish Tables (REQUIRED)
+The first run builds the image (a few minutes) and clones the pinned components; later runs reuse the
+layer cache and the clone cache. Result: `outputs/dspico/sd_card/` (copy to the SD card) and
+`outputs/dspico/firmware/DSpico.uf2` (flash to the DSpico). Whether the artifacts actually boot is only
+proven on hardware: see [docs/HARDWARE-CHECKLIST.md](docs/HARDWARE-CHECKLIST.md).
 
-The bootloader must be encrypted with Nintendo DS Blowfish keys. These can be **legally obtained** from a DS/DSi console you own.
+Engine choice: `docker` if found, else `podman`; override with `--engine podman` or `DSPICO_ENGINE=podman`.
+On Apple Silicon and other arm64 hosts the image builds natively (no emulation). The Windows launcher has
+been exercised by tests and CI, not yet on a real Windows machine by the maintainers.
 
-⚠️ **Legal Note:** You must own a physical DS/DSi console to legally possess these files. Downloading them from the internet may violate copyright laws in your jurisdiction.
+## Inputs
 
-#### Quick Verification
+You must own the console these come from; they are copyrighted and never belong in git (`inputs/` is
+git-ignored). The build verifies each present file by size (where fixed) and SHA-1. A wrong size is an
+error; a different SHA-1 is a warning, because a non-matching dump may still work.
 
-```bash
-# Check if your files are valid
-./verify_blowfish.sh
+| File | Needed | Size | SHA-1 |
+| --- | --- | --- | --- |
+| `inputs/blowfish/biosnds7.rom` (DS ARM7 BIOS) | one of this or `ntrBlowfish.bin` | 16384 B | `24f67bdea115a2c847c8813a262502ee1607b7df` |
+| `inputs/blowfish/ntrBlowfish.bin` | one of this or `biosnds7.rom` | 4256 B | `84e467f2485078e401a17a5f231e3fe6e9686648` |
+| `inputs/blowfish/biosdsi7.rom` (DSi ARM7 BIOS) | recommended (TWL keys) | 65536 B | `c7c7570bfe51c3c7c5da3b01331b94e7e7cb4f53` |
+| `inputs/blowfish/twlBlowfish.bin` | alternative to `biosdsi7.rom` | 4096 B | `2dea11191f28c6cc1956dadb8941affd4b2b5102` |
+| `inputs/wrfuxxed/dsimode.nds` (WRFU Tester v0.60) | for WRFUxxed | any | `2d65fb7a0c62a4f08954b98c95f42b804fccfd26` |
+| `inputs/ntrboot/boot9strap_ntr.firm` (v1.3, NTR variant, unmodified) | for 3DS ntrboot | any | `26bf0b603ec1c72fa648b27c5d547de05d447748` |
+| `inputs/ntrboot/default.gcd` (GCD-signed ROM) | for DSi ntrboot | any | `eca89918bbff86090a43e67f2805d9743e2ac343` |
 
-# Try to extract Blowfish from BIOS dumps (if they don't match expected SHA1)
-./extract_blowfish.sh inputs/blowfish/biosnds7.rom
+Without the NTR Blowfish source the build stops with `missing NTR Blowfish`. Without a TWL source it warns
+that DSi-mode features will be unavailable. Files in these folders that are not in the table (wrong case,
+extra extension) are reported as `unrecognised file`.
 
-# Search for valid Blowfish patterns in large dumps
-./find_blowfish.sh inputs/blowfish/biosnds7.rom
+Where to get them: the BIOS dumps from your own DS/DSi (or a 3DS you have hacked: GodMode9 can dump `boot9`;
+see [3ds.hacks.guide](https://3ds.hacks.guide/)). `boot9strap_ntr.firm` is in `boot9strap_ntr.zip` of the
+[boot9strap v1.3 release](https://github.com/SciresM/boot9strap/releases) (not v1.4). WRFU Tester v0.60 and
+`default.gcd` come from the DSpico and DS(i) Mode Hacking communities.
+
+## Features: WRFUxxed and ntrboot
+
+Both are decided by which inputs are present:
+
+- **Automatic.** `inputs/wrfuxxed/dsimode.nds` present enables WRFUxxed; `inputs/ntrboot/boot9strap_ntr.firm`
+  and/or `default.gcd` present enables ntrboot. Nothing present, nothing built, no error.
+- **Required.** `--wrfuxxed` / `--ntrboot` (or `ENABLE_WRFUXXED=1` / `ENABLE_NTRBOOT=1`) demand the input:
+  `./build.sh -- build --ntrboot` fails with `--ntrboot requires ... neither is present` when it is missing.
+- **Partial ntrboot set.** Only one of the two files builds what it can and says so in the log.
+
+**One firmware, not three.** The firmware (the edo9300 fork) has ROM slots, and the build fills them from
+your inputs; `DSpico.uf2` then serves normal play and ntrboot. There is no separate ntrboot `.uf2` to
+flash and flash back.
+
+| Slot in the firmware | Filled from |
+| --- | --- |
+| `roms/default.nds` | the encrypted bootloader (always) |
+| `roms/dsimode.nds` and `data/uartBufv060.bin` | `wrfuxxed/dsimode.nds` and the built WRFUxxed payload |
+| `roms/ntrboot.nds` | `boot9strap_ntr.firm`, converted with [firm-to-nds](https://github.com/amt911/firm-to-nds); if only `default.gcd` is present, `default.gcd` goes here and is served on both DSi and 3DS |
+| `roms/ntrbootdsi.nds` | `default.gcd`, when `boot9strap_ntr.firm` is present too |
+
+`outputs/dspico/BUILD_INFO.json` records which features were enabled. DSi ntrboot needs the
+DSpico powered over USB so the firmware is up before the DSi starts its ntrboot sequence.
+
+## Commands
+
+Options before `--` belong to the launcher, everything after it to the pipeline.
+
+```
+./build.sh [--engine docker|podman] [--rebuild] [-- <pipeline args>]
 ```
 
-#### Option A: Use GodMode9 on 3DS (MOST RELIABLE)
+| Command | What it does |
+| --- | --- |
+| `./build.sh` | Build everything. The launcher always updates the image first (quiet, fast with the layer cache). |
+| `./build.sh --rebuild` | The same with the image rebuilt from scratch (`--no-cache`). Windows: `-Rebuild`. |
+| `./build.sh -- verify-inputs` | Check the inputs and print `ok` / `warning` / `error` per file; exit 1 on an error. No build. |
+| `./build.sh -- build --ntrboot --wrfuxxed` | Build and require those variants. |
+| `./build.sh -- update-lock` | Move every component pin in `components.lock.json` to its branch head and print what changed. |
+| `./build.sh clean` | Empty the clone cache (the `dspico-cache` volume). |
+| `./build.sh test [pytest args]` | Build the test image and run the unit tests in it. |
 
-If you have a hacked 3DS, this is the best method:
+`DSPICO_INPUTS` and `DSPICO_OUTPUTS` choose other directories (defaults `./inputs`, `./outputs`):
 
-1. Follow https://3ds.hacks.guide/ to install custom firmware
-2. Boot GodMode9
-3. Navigate to `[M:] MEMORY VIRTUAL`
-4. Dump `boot9.bin`
-5. Extract with https://github.com/d0k3/boot9strap/releases (boot9_prot extractor)
-6. Use the extracted ARM7 BIOS
-
-#### Option B: Extract from BIOS dumps
-
-Place your BIOS files in `inputs/blowfish/`:
-- `biosnds7.rom` - DS ARM7 BIOS (16 KB, SHA1: `24f67bdea115a2c847c8813a262502ee1607b7df`)
-- `biosdsi7.rom` - DSi ARM7 BIOS (64 KB, SHA1: `c7c7570bfe51c3c7c5da3b01331b94e7e7cb4f53`)
-
-**OR** the extracted Blowfish tables:
-- `ntrBlowfish.bin` (4256 bytes, SHA1: `84e467f2485078e401a17a5f231e3fe6e9686648`)
-- `twlBlowfish.bin` (4096 bytes, SHA1: `2dea11191f28c6cc1956dadb8941affd4b2b5102`)
-
-#### Option C: Use extracted files (if SHA1 doesn't match)
-
-If your BIOS dumps don't match expected SHA1, **the build may still work**. DSRomEncryptor will attempt to use the files anyway. You can proceed and see if the firmware boots on real hardware.
-
-**Setup:**
-```bash
-mkdir -p inputs/blowfish
-cp /path/to/biosnds7.rom inputs/blowfish/  # 16 KB or larger
-cp /path/to/biosdsi7.rom inputs/blowfish/  # 64 KB (optional, for DSi)
+```
+DSPICO_INPUTS=/path/to/inputs DSPICO_OUTPUTS=/path/to/outputs ./build.sh
 ```
 
-### 2. Build All Components
+Components are pinned by commit in `components.lock.json`, so a build is reproducible; `update-lock` is
+the deliberate way to move them. Quality gates for contributors: `scripts/gate.sh unit|mutation|integration|pwsh|all`
+([docs/agents/testing.md](docs/agents/testing.md)).
 
-```bash
-./build_resources.sh
-```
+### Why BlocksDS is pinned
 
-This will:
-1. Build Docker image with all dependencies
-2. Compile DLDI driver
-3. Build and patch bootloader
-4. Encrypt bootloader with Blowfish keys
-5. Compile firmware (`.uf2` for Raspberry Pi Pico)
-6. Build Pico Loader
-7. Build Pico Launcher
-8. Assemble SD card structure in `outputs/dspico/sd_card/`
+The image takes BlocksDS 1.20.0 from the author's official image (`skylyrac/blocksds:slim-v1.20.0`, pinned
+by digest) instead of the rolling `wf-pacman` package: BlocksDS 2.0.2 breaks the pinned bootloader's link
+with `undefined reference to __sp_irq_user`, and the upstream CIs build with those same images. Evidence
+in [docs/FINDINGS.md](docs/FINDINGS.md).
 
-### 3. Optional: Enable WRFUxxed Exploit
-
-WRFUxxed allows booting DSpico on **unmodified DSi and 3DS** systems.
-
-**How to obtain WRFU Tester v0.60:**
-
-The WRFU Tester ROM is created by Gericom and is distributed as part of the WRFUxxed exploit. You can find it through the DSi homebrew community:
-
-1. Go to the [DS(i) Mode Hacking](https://discord.gg/yD3spjv) Discord server or the [DSpico Discord](https://discord.gg/dspico)
-2. Look for `wrfu_tester_v060.nds` in the resources/releases channels
-3. Verify SHA-1: `2d65fb7a0c62a4f08954b98c95f42b804fccfd26`
-
-**Setup:**
-```bash
-mkdir -p inputs/wrfuxxed
-cp /path/to/wrfu_tester_v060.nds inputs/wrfuxxed/dsimode.nds
-```
-
-**Build with WRFUxxed:**
-```bash
-ENABLE_WRFUXXED=1 ./build_resources.sh
-```
-
-The `uartBufv060.bin` file will be automatically generated during the build process.
-
-### 4. Optional: Enable ntrboot (DSi / 3DS CFW install)
-
-ntrboot allows using DSpico as a **ntrboot flashcart** to install custom firmware ([boot9strap](https://3ds.hacks.guide/) on 3DS, or [Unlaunch](https://dsi.cfw.guide/) on DSi) **without any pre-existing software modification** on the target console.
-
-The LNH-team firmware has **2 ROM slots** (`default.nds` + `dsimode.nds`), so the build system produces **separate firmware files** for each ntrboot variant: `DSpico_ntrboot_3ds.uf2` and `DSpico_ntrboot_dsi.uf2`. Flash the one you need when using ntrboot, then flash the normal `DSpico.uf2` back for regular use.
-
-#### Required ntrboot files
-
-| File | Destination | Description |
-|------|-------------|-------------|
-| `boot9strap_ntr.firm` | `inputs/ntrboot/boot9strap_ntr.firm` | **3DS ntrboot.** Raw, unmodified FIRM from boot9strap releases. Automatically converted to NDS format during build. |
-| `default.gcd` | `inputs/ntrboot/default.gcd` | **DSi ntrboot.** GCD-signed ROM. Only needed for DSi ntrboot. |
-
-#### How to obtain the files
-
-**3DS — `boot9strap_ntr.firm`:**
-1. Download `boot9strap_ntr.zip` from [boot9strap releases](https://github.com/SciresM/boot9strap/releases) (**v1.3** — not v1.4, as per [3ds.hacks.guide](https://3ds.hacks.guide/))
-2. Extract `boot9strap_ntr.firm` from the zip
-3. Place the **unmodified** `.firm` file in `inputs/ntrboot/` — do **not** modify it or convert it manually
-4. SHA1: `26bf0b603ec1c72fa648b27c5d547de05d447748`
-
-> The build system automatically converts `boot9strap_ntr.firm` to NDS format using [firm-to-nds](https://github.com/amt911/firm-to-nds) (prepends the required NDS header).
-
-**DSi — `default.gcd`:**
-1. Check the [DSpico Discord](https://discord.gg/dspico) or the [DS(i) Mode Hacking](https://discord.gg/yD3spjv) Discord
-2. SHA1: `eca89918bbff86090a43e67f2805d9743e2ac343`
-
-> ⚠️ **DSi ntrboot requires USB power:** The DSpico must be powered via USB (e.g., connected to a PC or USB charger) so the firmware boots **before** the DSi starts its ntrboot sequence.
-
-#### ntrboot setup and build
-
-```bash
-mkdir -p inputs/ntrboot
-
-# 3DS ntrboot (raw .firm file, converted automatically)
-cp /path/to/boot9strap_ntr.firm inputs/ntrboot/
-
-# DSi ntrboot (optional)
-cp /path/to/default.gcd inputs/ntrboot/
-```
-
-**Build with everything (recommended):**
-```bash
-ENABLE_WRFUXXED=1 ENABLE_NTRBOOT=1 ./build_resources.sh
-```
-
-This produces:
-- `outputs/dspico/firmware/DSpico.uf2` — Normal firmware (bootloader + WRFUxxed)
-- `outputs/dspico/firmware/DSpico_ntrboot_3ds.uf2` — 3DS ntrboot firmware
-- `outputs/dspico/firmware/DSpico_ntrboot_dsi.uf2` — DSi ntrboot firmware
-
-## Output Structure
-
-After building, you'll find:
+## Output
 
 ```
 outputs/dspico/
-├── bootloader/
-│   └── BOOTLOADER.nds          # DLDI-patched bootloader
-├── dldi/
-│   └── DSpico.dldi             # DLDI driver
-├── encryptor/
-│   └── default.nds             # Encrypted bootloader
-├── firmware/
-│   ├── DSpico.uf2              # ⭐ Normal firmware (bootloader + WRFUxxed)
-│   ├── DSpico_ntrboot_3ds.uf2  # 3DS ntrboot (if ENABLE_NTRBOOT=1)
-│   └── DSpico_ntrboot_dsi.uf2  # DSi ntrboot (if ENABLE_NTRBOOT=1)
-├── pico-loader/
-│   ├── picoLoader7.bin
-│   ├── picoLoader9_DSPICO.bin
-│   ├── aplist.bin
-│   ├── savelist.bin
-│   └── patchlist.bin
-├── pico-launcher/
-│   ├── LAUNCHER.nds
-│   └── _pico/                  # Theme files
-├── wrfuxxed/                   # (if ENABLE_WRFUXXED=1)
-│   └── uartBufv060.bin
-└── sd_card/                    # ⭐ READY TO COPY TO SD CARD
+├── BUILD_INFO.json         # commits, input hashes, features, toolchain
+├── dldi/DSpico.dldi
+├── bootloader/BOOTLOADER.nds
+├── encryptor/default.nds   # encrypted bootloader
+├── wrfuxxed/               # only when WRFUxxed is built
+├── firmware/DSpico.uf2     # flash this to the DSpico
+├── pico-loader/            # picoLoader7.bin, picoLoader9.bin, aplist.bin, savelist.bin, patchlist.bin
+├── pico-launcher/          # LAUNCHER.nds and _pico/
+└── sd_card/                # copy this to the SD card
     ├── _picoboot.nds
     └── _pico/
-        ├── themes/
-        ├── picoLoader7.bin
-        ├── picoLoader9.bin
-        ├── aplist.bin
-        └── savelist.bin
 ```
 
-> With `ENABLE_NTRBOOT=1`, separate ntrboot `.uf2` files are produced for 3DS and DSi. Flash the appropriate one when using ntrboot, then flash `DSpico.uf2` back for normal use.
+The tree is built in a staging directory and swapped into `outputs/dspico/` only when every step has
+succeeded, so a failed run leaves the previous output untouched.
 
-## Usage
+## Using the result
 
-### Flash the Firmware to DSpico
-
-1. Connect DSpico to PC while holding BOOTSEL button
-2. Copy `outputs/dspico/firmware/DSpico.uf2` to the USB drive that appears
-3. DSpico will reboot with new firmware
-
-### Prepare SD Card
-
-1. Format your microSD card (FAT32, 32KB cluster size recommended)
-   - **DO NOT use Windows built-in formatter**
-   - Use: https://dsi.cfw.guide/sd-card-setup.html
-
-2. Copy SD card contents:
-```bash
-cp -r outputs/dspico/sd_card/* /path/to/your/sdcard/
-```
-
-3. Add your DS ROMs:
-```bash
-mkdir /path/to/your/sdcard/roms
-cp /path/to/your/games/*.nds /path/to/your/sdcard/roms/
-```
-
-### Boot DSpico
-
-1. Insert microSD into DSpico
-2. Insert DSpico into your DS/DSi/3DS
-3. Power on
-
-**On DS Lite / DS Phat:**
-- Launch DSpico from menu
-
-**On DSi/3DS with WRFUxxed:**
-- Pico Launcher will auto-boot after exploit runs
-
-### Use ntrboot to install CFW
-
-If you built with `ENABLE_NTRBOOT=1`:
-
-1. **For 3DS:** Flash `DSpico_ntrboot_3ds.uf2` to DSpico, then follow the [ntrboot section of 3ds.hacks.guide](https://3ds.hacks.guide/ntrboot)
-2. **For DSi:** Flash `DSpico_ntrboot_dsi.uf2` to DSpico, connect to USB power before powering on the DSi, then follow [dsi.cfw.guide](https://dsi.cfw.guide/)
-3. Once CFW is installed, flash `DSpico.uf2` back to restore normal firmware for games
-
-## All Input Files Summary
-
-Complete reference of all files you may need to provide:
-
-| File | Destination | Required? | Description |
-|------|-------------|-----------|-------------|
-| DS ARM7 BIOS | `inputs/blowfish/biosnds7.rom` | **Yes** (or `ntrBlowfish.bin`) | 16 KB, for bootloader encryption |
-| DSi ARM7 BIOS | `inputs/blowfish/biosdsi7.rom` | Recommended | 64 KB, for TWL blowfish keys |
-| NTR Blowfish | `inputs/blowfish/ntrBlowfish.bin` | Alt. to BIOS | 4256 bytes, extracted blowfish table |
-| TWL Blowfish | `inputs/blowfish/twlBlowfish.bin` | Alt. to BIOS | 4096 bytes, extracted blowfish table |
-| WRFU Tester v0.60 | `inputs/wrfuxxed/dsimode.nds` | If `ENABLE_WRFUXXED=1` | WRFUxxed exploit ROM |
-| boot9strap NTR FIRM | `inputs/ntrboot/boot9strap_ntr.firm` | If `ENABLE_NTRBOOT=1` (3DS) | Raw, unmodified FIRM — automatically converted to NDS format |
-| DSi ntrboot GCD ROM | `inputs/ntrboot/default.gcd` | If `ENABLE_NTRBOOT=1` (DSi) | GCD-signed ROM, copied as-is into firmware |
+1. **Flash**: hold BOOTSEL while plugging the DSpico in, copy `outputs/dspico/firmware/DSpico.uf2` to the
+   drive that appears.
+2. **SD card**: format it FAT32 (32 KB clusters recommended; not with the Windows formatter, see
+   [dsi.cfw.guide](https://dsi.cfw.guide/sd-card-setup.html)), copy the contents of `outputs/dspico/sd_card/`
+   to its root and your ROMs to `roms/`.
+3. **Boot**: SD card in the DSpico, DSpico in the console, power on. On DSi/3DS with WRFUxxed the launcher
+   starts after the exploit runs. For DSiWare, pico-loader needs `_pico/biosnds7.rom` on the card; the build
+   does not copy your BIOS dump, put it there yourself.
+4. **ntrboot** (if built): DSpico powered over USB, then follow [3ds.hacks.guide](https://3ds.hacks.guide/ntrboot)
+   or [dsi.cfw.guide](https://dsi.cfw.guide/).
 
 ## Troubleshooting
 
-### ❌ "Blowfish tables not found"
-- Make sure `biosnds7.rom` or `ntrBlowfish.bin` is in `inputs/blowfish/`
-- These must be extracted from a DS/DSi console you own
+- **`docker` is really Podman** (a podman-docker shim): detected automatically from `docker --version`;
+  the launcher uses `--userns=keep-id` so `outputs/` is owned by you. Force it with `--engine podman`.
+- **SELinux (Fedora, RHEL)** with Podman: the launcher adds `:Z` to the inputs and outputs mounts itself
+  (and `:z` for the lock file). If you still see permission denied, check `ls -Z` on your directories.
+- **`COPY --chmod` fails** in `docker build`: Docker older than 23 uses the classic builder. Use
+  `DOCKER_BUILDKIT=1`, a current Docker, or Podman.
+- **`build.sh: no container engine found`** (exit 2): install Docker or Podman, or fix `PATH`.
+- **`missing NTR Blowfish`**: provide `inputs/blowfish/biosnds7.rom` or `ntrBlowfish.bin`.
+- **`expected 16384 bytes, found N`**: the file is the wrong dump or truncated.
+- **A step fails after a pin or toolchain change**: `./build.sh --rebuild` then `./build.sh clean` rules out
+  stale caches; `outputs/dspico/BUILD_INFO.json` of the last good build shows which commits it used.
+- **Console: blue screen "Failed to mount SD card"**: re-format the card or try another one.
+- **Console: red screen "Failed to open Pico Loader"**: check `_pico/picoLoader7.bin` and `picoLoader9.bin`
+  are on the card.
+- **ntrboot does not start on a DSi**: the DSpico must be powered over USB first.
+- **ntrboot does not start on a 3DS**: `boot9strap_ntr.firm` must be the unmodified NTR variant of v1.3,
+  SHA-1 `26bf0b603ec1c72fa648b27c5d547de05d447748`.
 
-### ❌ "No .dldi file produced"
-- Check Docker logs for compilation errors
-- Ensure BlocksDS tools are installed in Docker image
+## Components
 
-### ❌ "Firmware compilation failed"
-- Verify `default.nds` was created in `outputs/dspico/encryptor/`
-- Check that Blowfish encryption succeeded
+[dspico-dldi](https://github.com/LNH-team/dspico-dldi), [dspico-bootloader](https://github.com/LNH-team/dspico-bootloader),
+[DSRomEncryptor](https://github.com/Gericom/DSRomEncryptor), [dspico-wrfuxxed](https://github.com/LNH-team/dspico-wrfuxxed),
+[dspico-firmware](https://github.com/edo9300/dspico-firmware) (edo9300 fork), [pico-loader](https://github.com/LNH-team/pico-loader),
+[pico-launcher](https://github.com/LNH-team/pico-launcher), [firm-to-nds](https://github.com/amt911/firm-to-nds).
+Commits: [docs/FACTS.md](docs/FACTS.md).
 
-### ❌ DSpico not detected by console
-- Bootloader may not be properly encrypted
-- Verify you used correct Blowfish keys
-- Try rebuilding firmware in `RelWithDebInfo` mode
+## More
 
-### ❌ ntrboot not working on DSi
-- DSpico **must be powered via USB** — the firmware needs to boot before the DSi starts its ntrboot sequence
-- Verify `inputs/ntrboot/default.gcd` is a properly signed GCD ROM
-- Verify SHA1: `eca89918bbff86090a43e67f2805d9743e2ac343`
+[docs/FACTS.md](docs/FACTS.md) · [docs/FINDINGS.md](docs/FINDINGS.md) · [docs/HARDWARE-CHECKLIST.md](docs/HARDWARE-CHECKLIST.md) · [AGENTS.md](AGENTS.md)
 
-### ❌ ntrboot not working on 3DS
-- Verify `inputs/ntrboot/boot9strap_ntr.firm` is the **unmodified** raw FIRM file from boot9strap releases
-- Do **not** manually convert or modify the `.firm` file — the build system handles the conversion automatically
-- Make sure you have `boot9strap_ntr.firm` (the **NTR** variant, not regular `boot9strap.firm`)
-- Use **v1.3** from [boot9strap releases](https://github.com/SciresM/boot9strap/releases) (not v1.4)
-- Verify SHA1: `26bf0b603ec1c72fa648b27c5d547de05d447748`
-- The file must be at `inputs/ntrboot/boot9strap_ntr.firm`
+## License and credits
 
-### ❌ "Failed to mount SD card" (blue screen)
-- SD card may be corrupted or incompatible
-- Reformat using proper tool (see SD card setup guide)
-- Try a different SD card
-
-### ❌ "Failed to open Pico Loader" (red screen)
-- Check that `_pico/picoLoader7.bin` and `_pico/picoLoader9.bin` exist
-- Verify SD card structure matches expected layout
-
-## Advanced Configuration
-
-### Custom Input/Output Directories
-
-```bash
-./build_resources.sh /path/to/inputs /path/to/outputs
-```
-
-### Docker Image Name
-
-```bash
-IMAGE_NAME=my-dspico-compiler:v1 ./build_resources.sh
-```
-
-### Environment Variables
-
-```bash
-DLDITOOL=/custom/path/to/dlditool \
-ENABLE_WRFUXXED=1 \
-ENABLE_NTRBOOT=1 \
-IMAGE_NAME=custom:latest \
-./build_resources.sh
-```
-
-> `ENABLE_WRFUXXED` and `ENABLE_NTRBOOT` can be combined. Both flags are additive.
-
-## Components Built
-
-This script automatically clones and builds:
-
-1. [dspico-dldi](https://github.com/LNH-team/dspico-dldi) - DLDI driver
-2. [dspico-bootloader](https://github.com/LNH-team/dspico-bootloader) - Cartridge bootloader
-3. [DSRomEncryptor](https://github.com/Gericom/DSRomEncryptor) - ROM encryption tool
-4. [dspico-wrfuxxed](https://github.com/LNH-team/dspico-wrfuxxed) - DSi/3DS exploit (optional)
-5. [dspico-firmware](https://github.com/LNH-team/dspico-firmware) - Raspberry Pi Pico firmware
-6. [pico-loader](https://github.com/LNH-team/pico-loader) - Game loader
-7. [pico-launcher](https://github.com/LNH-team/pico-launcher) - UI launcher
-8. [firm-to-nds](https://github.com/amt911/firm-to-nds) - FIRM to NDS converter (for ntrboot)
-
-## License
-
-Each component has its own license. Please check individual repositories.
-
-## Credits
-
-- LNH-team for DSpico hardware and software
-- Gericom for DSRomEncryptor and WRFUxxed exploit
-- BlocksDS team for development tools
+Each component has its own license; check the individual repositories. Thanks to LNH-team for DSpico,
+Gericom for DSRomEncryptor and WRFUxxed, edo9300 for the firmware fork, and the BlocksDS team.
