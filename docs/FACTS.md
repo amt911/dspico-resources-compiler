@@ -61,8 +61,9 @@ ntrboot set (firm only, or gcd only) warns, in the log and in `BUILD_INFO.json` 
 - `components.lock.json` is bind-mounted read-only at `/opt/dspico/components.lock.json` (read-write
   only for `update-lock`).
 - Toolchain: BlocksDS 1.20.0 (`skylyrac/blocksds:slim-v1.20.0`, index digest in the `Dockerfile`),
-  .NET SDK 9.0.321 (SHA-512 checked, per architecture), `gcc-arm-none-eabi` and CMake from Debian
-  bookworm-slim (pinned by digest). Versions of the run are written to `/etc/dspico-toolchain.txt` and
-  into `BUILD_INFO.json`.
+  .NET SDK 9.0.321 (SHA-512 checked, per architecture). Only the base image (Debian bookworm-slim)
+  is pinned by digest: `gcc-arm-none-eabi`, CMake and the other apt packages float within bookworm,
+  so a rebuild later can pick up newer package versions. Versions of the run are written to
+  `/etc/dspico-toolchain.txt` and into `BUILD_INFO.json`.
 - Exit codes: 0 ok, 1 build/guard failure (`BuildError`, message names the missing or bad thing),
   2 launcher failure (no engine, bad option), 130 interrupted.

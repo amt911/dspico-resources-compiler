@@ -59,7 +59,8 @@ file and inputs produces the same tree.
 9. **Clone cache.** Clones are kept in a named volume (`dspico-cache`) keyed by repo; a run fetches
    the pinned commit (fetch by SHA, falling back to a full fetch when the host refuses), checks it
    out detached and verifies `HEAD` equals the lock. A commit that no longer exists upstream is an
-   error naming the repo — never a silent move to a newer one. `--no-cache` / `clean` drop it.
+   error naming the repo — never a silent move to a newer one. `clean` drops it
+   (amended 2026-12-09: no `--no-cache` source flag; `clean` covers it).
    Initial lock SHAs are resolved now from GitHub and committed; `update-lock` re-resolves them on
    request and prints the diff. *Builder-check call.*
 
@@ -125,7 +126,8 @@ tests/launchers/              launcher tests with a fake engine on PATH (sh + pw
 
 1. Pick engine: `--engine` › `DSPICO_ENGINE` › `docker` › `podman`; none found → clear error with
    install links, exit 2.
-2. Build image `dspico-compiler:<version>` if absent or `--rebuild`.
+2. Build image `dspico-compiler:<version>`: always built; the layer cache keeps it fast (Ruling 7);
+   `--rebuild` adds `--no-cache`.
 3. Run with `-v inputs:/inputs:ro`, `-v outputs:/outputs`, `-v dspico-cache:/cache`, args passed
    through. User mapping: Docker on Linux → `--user $(id -u):$(id -g)`; Podman rootless →
    `--userns=keep-id`; Docker Desktop (macOS/Windows) → none needed. `HOME` inside points to a

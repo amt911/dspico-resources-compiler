@@ -89,8 +89,13 @@ Options before `--` belong to the launcher, everything after it to the pipeline.
 | `./build.sh -- verify-inputs` | Check the inputs and print `ok` / `warning` / `error` per file; exit 1 on an error. No build. |
 | `./build.sh -- build --ntrboot --wrfuxxed` | Build and require those variants. |
 | `./build.sh -- update-lock` | Move every component pin in `components.lock.json` to its branch head and print what changed. |
-| `./build.sh clean` | Empty the clone cache (the `dspico-cache` volume). |
+| `./build.sh clean` | Empty the clone cache (the `dspico-cache` volume): the way to drop all cached clones. |
 | `./build.sh test [pytest args]` | Build the test image and run the unit tests in it. |
+
+Run one build at a time: concurrent runs share the `dspico-cache` volume (and the `outputs/`
+directory) and can corrupt each other. A run killed half-way (`docker stop`, a lost terminal) is
+cleaned up by the next one: it restores `outputs/dspico` if the kill hit the swap and deletes the
+leftover `.dspico-staging-*` / `.dspico-old-*` directories.
 
 `DSPICO_INPUTS` and `DSPICO_OUTPUTS` choose other directories (defaults `./inputs`, `./outputs`):
 
