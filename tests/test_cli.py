@@ -145,6 +145,7 @@ def test_cli_build_success_passes_run_layout(
         got["work"] = ctx.work
         got["out"] = out_root
         got["toolchain"] = kw["toolchain"]
+        got["run_id"] = kw["run_id"]
 
     monkeypatch.setattr(pipeline, "run_build", ok)
     monkeypatch.setattr(cli, "TOOLCHAIN_FILE", tmp_path / "missing.txt")
@@ -153,6 +154,7 @@ def test_cli_build_success_passes_run_layout(
     assert isinstance(work, Path)
     assert work.parent == tmp_path / "work"
     assert work.name.count("-") == 1 and len(work.name.split("-")[1]) == 6
+    assert got["run_id"] == work.name
     assert got["out"] == tmp_path / "outputs" / "dspico"
     assert got["toolchain"] == "unknown"
     assert "wrfuxxed disabled" in capsys.readouterr().out
@@ -225,3 +227,22 @@ def test_cli_prints_feature_warnings(
     assert "warning: partial ntrboot set: default.gcd without boot9strap_ntr.firm" in (
         capsys.readouterr().out
     )
+
+
+def test_sigterm_handler_turns_into_the_interrupt_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import os
+    import signal
+
+    previous = signal.getsignal(signal.SIGTERM)
+
+    def killed(*a: object, **k: object) -> None:
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    monkeypatch.setattr(pipeline, "run_build", killed)
+    try:
+        assert cli.main([*_paths(tmp_path), "build"], {}) == 130
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    assert "interrupted" in capsys.readouterr().err

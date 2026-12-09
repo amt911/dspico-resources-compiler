@@ -4,6 +4,7 @@ import argparse
 import os
 import secrets
 import shutil
+import signal
 import sys
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
@@ -88,7 +89,13 @@ def _build(args: argparse.Namespace, env: Mapping[str, str]) -> int:
         features=features,
         runner=SubprocessRunner(),
     )
-    pipeline.run_build(ctx, out_root=args.outputs / "dspico", report=report, toolchain=toolchain)
+    pipeline.run_build(
+        ctx,
+        out_root=args.outputs / "dspico",
+        report=report,
+        toolchain=toolchain,
+        run_id=run_id,
+    )
     return 0
 
 
@@ -113,10 +120,16 @@ def _clean(args: argparse.Namespace) -> int:
     return 0
 
 
+def _interrupt_on_sigterm(signum: int, frame: object) -> None:
+    """`docker stop` sends SIGTERM; take the KeyboardInterrupt path so staging is cleaned up."""
+    raise KeyboardInterrupt
+
+
 def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> int:
     if env is None:
         env = os.environ
     args = _parser().parse_args(list(sys.argv[1:] if argv is None else argv) or ["build"])
+    signal.signal(signal.SIGTERM, _interrupt_on_sigterm)
     try:
         if args.command == "verify-inputs":
             return _verify(args)

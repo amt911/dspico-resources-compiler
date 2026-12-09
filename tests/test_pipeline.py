@@ -42,7 +42,7 @@ def test_build_info_written_on_success(
     monkeypatch.setattr(pipeline, "STEPS", tuple((n, noop) for n in NAMES))
     out_root = tmp_path / "outputs" / "dspico"
     ctx = _ctx(tmp_path)
-    pipeline.run_build(ctx, out_root=out_root, report=InputReport(), toolchain="tc-1")
+    pipeline.run_build(ctx, out_root=out_root, report=InputReport(), toolchain="tc-1", run_id="r1")
     info = json.loads((out_root / "BUILD_INFO.json").read_text())
     assert info["toolchain"] == "tc-1"
     assert (out_root / "marker").read_text() == "ok"
@@ -58,7 +58,11 @@ def test_step_logging(
 ) -> None:
     monkeypatch.setattr(pipeline, "STEPS", tuple((n, lambda c: None) for n in NAMES))
     pipeline.run_build(
-        _ctx(tmp_path), out_root=tmp_path / "o" / "dspico", report=InputReport(), toolchain="t"
+        _ctx(tmp_path),
+        out_root=tmp_path / "o" / "dspico",
+        report=InputReport(),
+        toolchain="t",
+        run_id="r1",
     )
     out = capsys.readouterr().out
     assert "[1/8] dldi" in out
@@ -97,7 +101,7 @@ def test_failing_step_keeps_previous_output_and_removes_work(
     out_root = _previous(tmp_path)
     ctx = _ctx(tmp_path)
     with pytest.raises(BuildError, match="boom"):
-        pipeline.run_build(ctx, out_root=out_root, report=InputReport(), toolchain="t")
+        pipeline.run_build(ctx, out_root=out_root, report=InputReport(), toolchain="t", run_id="r1")
     _assert_failed_cleanly(ctx, out_root)
 
 
@@ -115,7 +119,7 @@ def test_write_build_info_failure_keeps_previous_output(
     out_root = _previous(tmp_path)
     ctx = _ctx(tmp_path)
     with pytest.raises(OSError, match="disk full"):
-        pipeline.run_build(ctx, out_root=out_root, report=InputReport(), toolchain="t")
+        pipeline.run_build(ctx, out_root=out_root, report=InputReport(), toolchain="t", run_id="r1")
     _assert_failed_cleanly(ctx, out_root)
 
 
@@ -137,6 +141,21 @@ def test_build_info_is_in_stage_before_the_swap(
     monkeypatch.setattr(pipeline, "STEPS", tuple((n, ok) for n in NAMES))
     monkeypatch.setattr(pipeline, "write_build_info", spy)
     out_root = _previous(tmp_path)
-    pipeline.run_build(_ctx(tmp_path), out_root=out_root, report=InputReport(), toolchain="t")
+    ctx = _ctx(tmp_path)
+    pipeline.run_build(ctx, out_root=out_root, report=InputReport(), toolchain="t", run_id="r1")
     assert seen == {"previous_live": True, "stage_is_staging": True}
     assert (out_root / "marker").exists() and (out_root / "BUILD_INFO.json").exists()
+
+
+def test_run_id_names_the_staging_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+
+    def probe(ctx: BuildContext) -> None:
+        seen.append(ctx.stage.name)
+
+    monkeypatch.setattr(pipeline, "STEPS", (("probe", probe),))
+    ctx = _ctx(tmp_path)  # work dir is called "run1": the id must not come from it
+    pipeline.run_build(
+        ctx, out_root=tmp_path / "o" / "dspico", report=InputReport(), toolchain="t", run_id="xyz"
+    )
+    assert seen == [".dspico-staging-xyz"]

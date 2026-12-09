@@ -128,7 +128,6 @@ def select_features(root: Path, *, require_wrfuxxed: bool, require_ntrboot: bool
             "DSi ntrboot is unavailable"
         )
     if has_gcd and not has_firm:
-        ntrboot_dsi = True
         notes.append("only default.gcd present: served on DSi and 3DS")
         warnings.append(
             "partial ntrboot set: default.gcd without boot9strap_ntr.firm, "

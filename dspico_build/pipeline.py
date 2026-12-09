@@ -31,10 +31,12 @@ STEPS: tuple[tuple[str, Callable[[BuildContext], None]], ...] = (
 )
 
 
-def run_build(ctx: BuildContext, *, out_root: Path, report: InputReport, toolchain: str) -> None:
+def run_build(
+    ctx: BuildContext, *, out_root: Path, report: InputReport, toolchain: str, run_id: str
+) -> None:
     """Run every step into a staging dir; `ctx.work` is deleted even on failure."""
     try:
-        with staged_output(out_root, ctx.work.name) as stage:
+        with staged_output(out_root, run_id) as stage:
             ctx.stage = stage
             total = len(STEPS)
             for index, (name, step) in enumerate(STEPS, start=1):

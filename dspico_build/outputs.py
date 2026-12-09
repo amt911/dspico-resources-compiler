@@ -8,14 +8,45 @@ from pathlib import Path
 
 import dspico_build
 from dspico_build.context import BuildContext
+from dspico_build.errors import BuildError
 from dspico_build.inputs import InputReport
+
+_STAGING = ".dspico-staging-"
+_OLD = ".dspico-old-"
+
+
+def _recover(out_root: Path) -> None:
+    """Undo what a killed earlier run left next to `out_root`.
+
+    Between the two renames of a swap the only good output sits in `.dspico-old-*`; restore it,
+    drop leftover staging dirs and, once `out_root` exists, leftover old dirs.
+    """
+    parent = out_root.parent
+    if not parent.is_dir():
+        return
+    for stale in parent.glob(f"{_STAGING}*"):
+        shutil.rmtree(stale, ignore_errors=True)
+    olds = sorted(parent.glob(f"{_OLD}*"))
+    if out_root.exists():
+        for stale in olds:
+            shutil.rmtree(stale, ignore_errors=True)
+    elif len(olds) == 1:
+        olds[0].rename(out_root)
+        print(f"restored {out_root} from {olds[0].name} (an earlier run was killed mid-swap)")
+    elif olds:
+        names = ", ".join(p.name for p in olds)
+        raise BuildError(
+            f"{out_root} is missing and several earlier outputs remain: {names}; "
+            "move the right one back to its name by hand"
+        )
 
 
 @contextmanager
 def staged_output(out_root: Path, run_id: str) -> Iterator[Path]:
     """Yield a staging dir; swap it into `out_root` only if the body succeeds."""
-    staging = out_root.parent / f".dspico-staging-{run_id}"
-    old = out_root.parent / f".dspico-old-{run_id}"
+    _recover(out_root)
+    staging = out_root.parent / f"{_STAGING}{run_id}"
+    old = out_root.parent / f"{_OLD}{run_id}"
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True)
     try:

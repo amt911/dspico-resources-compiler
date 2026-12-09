@@ -89,3 +89,60 @@ def test_build_info_has_commits_and_input_hashes(tmp_path: Path) -> None:
         "toolchain": "tc-1.0",
     }
     assert str(tmp_path) not in text
+
+
+def _leftovers(root: Path) -> list[str]:
+    return sorted(p.name for p in root.iterdir() if p.name.startswith(".dspico-"))
+
+
+def test_staged_output_restores_sole_old_dir_when_dspico_missing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "outputs"
+    old = tmp_path / ".dspico-old-dead"
+    old.mkdir()
+    (old / "good.txt").write_text("good")
+    with pytest.raises(RuntimeError), staged_output(out, "r2"):
+        assert (out / "good.txt").read_text() == "good"
+        raise RuntimeError("boom")
+    assert (out / "good.txt").read_text() == "good"
+    assert _leftovers(tmp_path) == []
+    assert ".dspico-old-dead" in capsys.readouterr().out
+
+
+def test_staged_output_removes_leftover_staging(tmp_path: Path) -> None:
+    out = tmp_path / "outputs"
+    out.mkdir()
+    (out / "keep.txt").write_text("keep")
+    stale = tmp_path / ".dspico-staging-dead"
+    stale.mkdir()
+    (stale / "half.txt").write_text("half")
+    with pytest.raises(RuntimeError), staged_output(out, "r2"):
+        assert not stale.exists()
+        raise RuntimeError("boom")
+    assert (out / "keep.txt").read_text() == "keep"
+    assert _leftovers(tmp_path) == []
+
+
+def test_staged_output_removes_leftover_old_when_dspico_exists(tmp_path: Path) -> None:
+    out = tmp_path / "outputs"
+    out.mkdir()
+    (out / "cur.txt").write_text("cur")
+    stale = tmp_path / ".dspico-old-dead"
+    stale.mkdir()
+    (stale / "older.txt").write_text("older")
+    with staged_output(out, "r2") as stage:
+        (stage / "new.txt").write_text("new")
+    assert (out / "new.txt").read_text() == "new"
+    assert _leftovers(tmp_path) == []
+
+
+def test_staged_output_several_old_dirs_without_dspico_errors(tmp_path: Path) -> None:
+    out = tmp_path / "outputs"
+    for n in ("a", "b"):
+        (tmp_path / f".dspico-old-{n}").mkdir()
+    match = r"\.dspico-old-a.*\.dspico-old-b"
+    with pytest.raises(BuildError, match=match), staged_output(out, "r"):
+        pytest.fail("body must not run")
+    assert _leftovers(tmp_path) == [".dspico-old-a", ".dspico-old-b"]
+    assert not out.exists()
