@@ -1,5 +1,6 @@
 """Test doubles for the side-effect seams."""
 
+import shlex
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +34,14 @@ class FakeRunner:
         stdout: str = "",
         effect: Effect | None = None,
     ) -> None:
+        """Script a response for commands starting with `prefix`.
+
+        Registering the same prefix twice raises ValueError. When several prefixes
+        match, the longest (most specific) wins, regardless of registration order.
+        """
+        key = tuple(prefix)
+        if any(s.prefix == key for s in self._scripts):
+            raise ValueError(f"prefix already registered: {shlex.join(key)}")
         self._scripts.append(_Script(tuple(prefix), returncode, stdout, effect))
 
     def run(
@@ -47,12 +56,12 @@ class FakeRunner:
         argv = tuple(cmd)
         self.calls.append((argv, cwd))
         returncode, stdout = 0, ""
-        for script in reversed(self._scripts):
-            if argv[: len(script.prefix)] == script.prefix:
-                returncode, stdout = script.returncode, script.stdout
-                if script.effect is not None:
-                    script.effect(cwd)
-                break
+        matches = [s for s in self._scripts if argv[: len(s.prefix)] == s.prefix]
+        if matches:
+            script = max(matches, key=lambda s: len(s.prefix))
+            returncode, stdout = script.returncode, script.stdout
+            if script.effect is not None:
+                script.effect(cwd)
         if check and returncode != 0:
-            raise BuildError(f"command failed ({returncode}): {' '.join(argv)}")
+            raise BuildError(f"command failed ({returncode}): {shlex.join(argv)}")
         return CommandResult(returncode, stdout)

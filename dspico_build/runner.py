@@ -28,7 +28,7 @@ class Runner(Protocol):
 
 
 class SubprocessRunner:
-    """Runs real commands, echoing output live while capturing it."""
+    """Runs real commands: stdout is echoed live and captured; stderr goes straight to the log."""
 
     def run(
         self,
@@ -44,8 +44,8 @@ class SubprocessRunner:
                 cwd=cwd,
                 env=None if env is None else dict(env),
                 stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
                 text=True,
+                errors="replace",
             )
         except OSError as exc:
             raise BuildError(f"cannot start command: {shlex.join(cmd)}: {exc}") from exc

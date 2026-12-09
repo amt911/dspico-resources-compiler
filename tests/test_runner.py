@@ -37,3 +37,42 @@ def test_fake_runner_records_and_runs_effect(tmp_path: Path) -> None:
     with pytest.raises(BuildError):
         fake.run(["git", "fail"])
     assert fake.run(["git", "fail"], check=False).returncode == 2
+
+
+def test_stderr_is_not_captured_in_stdout() -> None:
+    code = "import sys; print('out'); print('err', file=sys.stderr)"
+    assert SubprocessRunner().run(["python3", "-c", code]).stdout == "out\n"
+
+
+def test_missing_binary_raises_build_error() -> None:
+    with pytest.raises(BuildError, match="definitely-not-a-binary-xyz"):
+        SubprocessRunner().run(["definitely-not-a-binary-xyz"])
+
+
+def test_undecodable_bytes_do_not_raise() -> None:
+    code = "import sys; sys.stdout.buffer.write(b'a\\xffb\\n')"
+    assert SubprocessRunner().run(["python3", "-c", code]).stdout == "a�b\n"
+
+
+def test_fake_runner_rejects_duplicate_prefix() -> None:
+    fake = FakeRunner()
+    fake.on(["git", "clone"])
+    with pytest.raises(ValueError, match="git clone"):
+        fake.on(["git", "clone"], stdout="again")
+
+
+def test_fake_runner_longest_prefix_wins_regardless_of_order() -> None:
+    for specific_first in (True, False):
+        fake = FakeRunner()
+        regs = [(["git"], "generic"), (["git", "rev-parse"], "specific")]
+        for prefix, out in regs if not specific_first else reversed(regs):
+            fake.on(prefix, stdout=out)
+        assert fake.run(["git", "rev-parse", "HEAD"]).stdout == "specific"
+        assert fake.run(["git", "status"]).stdout == "generic"
+
+
+def test_fake_runner_failure_message_is_shell_quoted() -> None:
+    fake = FakeRunner()
+    fake.on(["x"], returncode=1)
+    with pytest.raises(BuildError, match="'a b'"):
+        fake.run(["x", "a b"])
