@@ -1,0 +1,170 @@
+<#
+.SYNOPSIS
+Host launcher: builds the DSpico build image and runs the pipeline in it (Windows PowerShell 5.1+ / pwsh).
+
+.DESCRIPTION
+  .\build.ps1 [-Engine docker|podman] [-Rebuild] [--] [pipeline args...]
+  .\build.ps1 test [pytest args...]
+Env: DSPICO_ENGINE, DSPICO_INPUTS (default .\inputs), DSPICO_OUTPUTS (default .\outputs),
+     ENABLE_WRFUXXED, ENABLE_NTRBOOT (forwarded when set), DSPICO_SELINUX_PATH (test hook).
+Options come first; "--" ends them. Exit code is the engine's.
+#>
+$ErrorActionPreference = 'Stop'
+
+function Exit-Launcher([string]$Message, [int]$Code) {
+    [Console]::Error.WriteLine("build.ps1: $Message")
+    exit $Code
+}
+
+function Test-Command([string]$Name) {
+    $null -ne (Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue)
+}
+
+# Windows PowerShell 5.1 has no $IsWindows and only runs on Windows.
+function Test-OnWindows {
+    $var = Get-Variable -Name IsWindows -ErrorAction SilentlyContinue
+    ($null -eq $var) -or [bool]$var.Value
+}
+
+# Directory as an absolute path; relative values resolve against the current location.
+function Get-AbsolutePath([string]$Path) {
+    if (-not [IO.Path]::IsPathRooted($Path)) {
+        $Path = Join-Path (Get-Location).ProviderPath $Path
+    }
+    [IO.Path]::GetFullPath($Path)
+}
+
+# Unix path joins use '/', so the mounts match what build.sh hands the engine.
+function Join-Repo([string]$Name) {
+    $script:Repo.TrimEnd('/', '\') + [IO.Path]::DirectorySeparatorChar + $Name
+}
+
+$Repo = $PSScriptRoot
+# Options are parsed by hand (like build.sh): a param() block would bind the first pipeline word
+# to -Engine and swallow pytest's -v as -Verbose.
+$Engine = $env:DSPICO_ENGINE
+$Rebuild = $false
+$passArgs = @($args)
+while ($passArgs.Count -gt 0) {
+    $first = [string]$passArgs[0]
+    if ($first -in '-Engine', '--engine') {
+        if ($passArgs.Count -lt 2) { Exit-Launcher '-Engine needs docker or podman' 2 }
+        $Engine = [string]$passArgs[1]
+        $passArgs = @($passArgs | Select-Object -Skip 2)
+    }
+    elseif ($first -in '-Rebuild', '--rebuild') {
+        $Rebuild = $true
+        $passArgs = @($passArgs | Select-Object -Skip 1)
+    }
+    elseif ($first -eq '--') {
+        $passArgs = @($passArgs | Select-Object -Skip 1)
+        break
+    }
+    else { break }
+}
+
+if ($Engine) {
+    if (-not (Test-Command $Engine)) { Exit-Launcher "requested engine '$Engine' not found in PATH" 2 }
+}
+elseif (Test-Command 'docker') { $Engine = 'docker' }
+elseif (Test-Command 'podman') { $Engine = 'podman' }
+else {
+    Exit-Launcher ("no container engine found. Install one of:`n" +
+        "  Docker: https://docs.docker.com/get-docker/`n" +
+        "  Podman: https://podman.io/docs/installation") 2
+}
+
+# A "docker" that is really the podman shim must get podman behaviour.
+$isPodman = $Engine -like '*podman*'
+if (-not $isPodman) {
+    $banner = (& $Engine --version 2>&1 | Out-String).ToLowerInvariant()
+    $isPodman = $banner.Contains('podman')
+}
+
+$initFile = Join-Path (Join-Path $Repo 'dspico_build') '__init__.py'
+$versionMatch = Select-String -Path $initFile -Pattern '^__version__ = "(.*)"$' | Select-Object -First 1
+if (-not $versionMatch) { Exit-Launcher 'cannot read the version from dspico_build/__init__.py' 1 }
+$Image = 'dspico-compiler:' + $versionMatch.Matches[0].Groups[1].Value
+
+if ($passArgs.Count -gt 0 -and $passArgs[0] -eq 'test') {
+    $pytestArgs = @($passArgs | Select-Object -Skip 1)
+    & $Engine build --target test -t dspico-test $Repo
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    & $Engine run --rm dspico-test python3 -m pytest @pytestArgs
+    exit $LASTEXITCODE
+}
+
+# Always build: the layer cache makes it a near no-op, and it keeps the baked-in code in step
+# with the bind-mounted lock after a git pull.
+if ($Rebuild) {
+    & $Engine build --no-cache -t $Image $Repo
+}
+else {
+    [Console]::Error.WriteLine("build.ps1: updating image $Image (use -Rebuild for a full rebuild)")
+    & $Engine build -q -t $Image $Repo | Out-Null
+}
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+$inputsRaw = $env:DSPICO_INPUTS
+if (-not $inputsRaw) { $inputsRaw = Join-Repo 'inputs' }
+$inputs = Get-AbsolutePath $inputsRaw
+if (-not (Test-Path -LiteralPath $inputs -PathType Container)) {
+    Exit-Launcher "inputs directory not found: $inputs" 1
+}
+$outputsRaw = $env:DSPICO_OUTPUTS
+if (-not $outputsRaw) { $outputsRaw = Join-Repo 'outputs' }
+$outputs = Get-AbsolutePath $outputsRaw
+New-Item -ItemType Directory -Force -Path $outputs | Out-Null
+
+$selinux = $env:DSPICO_SELINUX_PATH
+if (-not $selinux) { $selinux = '/sys/fs/selinux' }
+$relabel = ''
+$lockRelabel = ''
+if ($isPodman -and (Test-Path -LiteralPath $selinux)) {
+    $relabel = 'Z' # private label: only this container sees the user's inputs/outputs
+    $lockRelabel = 'z' # shared label: the repo file is mounted by other containers too
+}
+
+$lockMode = 'ro'
+if ($passArgs.Count -gt 0 -and $passArgs[0] -eq 'update-lock') { $lockMode = 'rw' }
+
+$inputsMount = "${inputs}:/inputs:ro"
+$outputsMount = "${outputs}:/outputs"
+if ($relabel) {
+    $inputsMount += ",$relabel"
+    $outputsMount += ":$relabel"
+}
+$lockMount = (Join-Repo 'components.lock.json') + ":/opt/dspico/components.lock.json:$lockMode"
+if ($lockRelabel) { $lockMount += ",$lockRelabel" }
+
+$runArgs = New-Object System.Collections.Generic.List[string]
+$runArgs.Add('run')
+$runArgs.Add('--rm')
+if (-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) { $runArgs.Add('-it') }
+
+# Windows (Docker Desktop's VM maps ownership itself) and WSL never get a user flag.
+$onWindows = Test-OnWindows
+if ($isPodman) {
+    $runArgs.Add('--userns=keep-id')
+}
+elseif (-not $onWindows -and (Test-Command 'uname')) {
+    $hostOs = (& uname -s).Trim()
+    $release = (& uname -r).Trim().ToLowerInvariant()
+    if ($hostOs -eq 'Linux' -and -not $release.Contains('microsoft')) {
+        $runArgs.Add('--user')
+        $runArgs.Add("$(& id -u):$(& id -g)")
+    }
+}
+$runArgs.Add('-v'); $runArgs.Add($inputsMount)
+$runArgs.Add('-v'); $runArgs.Add($outputsMount)
+$runArgs.Add('-v'); $runArgs.Add('dspico-cache:/cache')
+$runArgs.Add('-v'); $runArgs.Add($lockMount)
+foreach ($name in 'ENABLE_WRFUXXED', 'ENABLE_NTRBOOT') {
+    $value = [Environment]::GetEnvironmentVariable($name)
+    if ($null -ne $value) { $runArgs.Add('-e'); $runArgs.Add("$name=$value") }
+}
+$runArgs.Add($Image)
+foreach ($a in $passArgs) { $runArgs.Add($a) }
+
+& $Engine @runArgs
+exit $LASTEXITCODE
