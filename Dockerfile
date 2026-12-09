@@ -1,4 +1,6 @@
-FROM debian:bookworm-slim@sha256:311f7a192fd9a92b165a86b32fa3aae9005b11849bfb1db2d4fd784559ee464f AS base
+# Debian bookworm-slim, multi-arch INDEX digest (amd64 + arm64), resolved 2026-12-09.
+# Never paste a per-architecture digest here: tests/test_image_digests.py checks it against Docker Hub.
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS base
 
 ENV DEBIAN_FRONTEND=noninteractive
 

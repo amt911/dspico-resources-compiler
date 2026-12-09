@@ -59,6 +59,9 @@ gate_mutation() {
 }
 
 gate_integration() {
+	build_test_image
+	# Contract with Docker Hub: every pinned base digest is a multi-arch index (needs network).
+	in_image python3 -m pytest -q -p no:cacheprovider -m network tests/test_image_digests.py
 	sh tests/integration/run.sh
 }
 
