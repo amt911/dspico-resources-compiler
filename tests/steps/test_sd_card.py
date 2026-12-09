@@ -251,3 +251,21 @@ def test_run_without_loader_dir_errors(tmp_path: Path) -> None:
     ctx.artifacts["launcher_dir"] = ctx.stage / "pico-launcher"
     with pytest.raises(BuildError, match="loader_dir"):
         sd_card.run(ctx)
+
+
+def test_check_sd_rejects_empty_required_file(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path)
+    _stage_artifacts(ctx)
+    sd = sd_card.assemble(ctx)
+    sd_card.check_sd(sd)
+    (sd / "_pico" / "aplist.bin").write_bytes(b"")
+    with pytest.raises(BuildError, match=r"empty.*_pico/aplist\.bin"):
+        sd_card.check_sd(sd)
+
+
+def test_assemble_keeps_empty_directories(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path)
+    _, la = _stage_artifacts(ctx)
+    (la / "_pico" / "empty" / "nested").mkdir(parents=True)
+    sd = sd_card.assemble(ctx)
+    assert (sd / "_pico" / "empty" / "nested").is_dir()

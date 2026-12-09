@@ -18,8 +18,11 @@ REQUIRED_SD_PATHS = (
 
 def _copy_into(src_root: Path, dest_root: Path) -> None:
     """Copy every file under `src_root` into `dest_root`, refusing to overwrite."""
-    for src in sorted(p for p in src_root.rglob("*") if p.is_file()):
+    for src in sorted(src_root.rglob("*")):
         dest = dest_root / src.relative_to(src_root)
+        if src.is_dir():
+            dest.mkdir(parents=True, exist_ok=True)
+            continue
         if dest.exists():
             raise BuildError(
                 f"name collision in SD card: _pico/{dest.relative_to(dest_root).as_posix()}"
@@ -45,6 +48,9 @@ def check_sd(sd: Path) -> None:
     missing = [p for p in REQUIRED_SD_PATHS if not (sd / p).is_file()]
     if missing:
         raise BuildError(f"SD card layout incomplete, missing: {', '.join(missing)}")
+    empty = [p for p in REQUIRED_SD_PATHS if (sd / p).stat().st_size == 0]
+    if empty:
+        raise BuildError(f"SD card layout has empty files: {', '.join(empty)}")
 
 
 def run(ctx: BuildContext) -> None:
