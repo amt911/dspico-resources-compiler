@@ -1,7 +1,9 @@
 # Windows smoke: build.ps1 against a fake docker.cmd that records its arguments.
 # Run by CI under both pwsh 7.x and Windows PowerShell 5.1 (needs RUNNER_TEMP).
 $ErrorActionPreference = 'Stop'
-$tmp = Join-Path $env:RUNNER_TEMP 'smoke'
+# Fresh directory per run: the pwsh and 5.1 steps must not share docker.log.
+$tmp = Join-Path $env:RUNNER_TEMP ('smoke-' + $PSVersionTable.PSVersion.Major)
+if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
 $bin = Join-Path $tmp 'bin'
 New-Item -ItemType Directory -Force -Path $bin, (Join-Path $tmp 'in') | Out-Null
 $log = Join-Path $tmp 'docker.log'
