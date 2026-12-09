@@ -175,43 +175,47 @@ def test_selinux_relabel_only_for_podman(tmp_path: Path) -> None:
     assert f"{pod.inputs}:/inputs:ro,Z" in run
     assert f"{pod.outputs}:/outputs:Z" in run
     assert "dspico-cache:/cache" in run  # named volume: never relabelled
-    assert f"{REPO}/components.lock.json:/opt/dspico/components.lock.json:ro,Z" in run
+    assert f"{REPO}/components.lock.json:/opt/dspico/components.lock.json:ro,z" in run
 
     dock_dir = tmp_path / "dock"
     dock_dir.mkdir()
     dock = Launcher(dock_dir)
     run = dock.run("--", "x", DSPICO_SELINUX_PATH=str(selinux)).call("run")
-    assert not any(a.endswith("Z") for a in run)
+    assert not any(a.endswith(("Z", "z")) for a in run)
 
     nosel = pod.run("--", "x", DSPICO_SELINUX_PATH=str(tmp_path / "absent")).calls[-1]
     assert f"{pod.inputs}:/inputs:ro" in nosel
-    assert not any(a.endswith("Z") for a in nosel)
+    assert not any(a.endswith(("Z", "z")) for a in nosel)
 
 
-def test_builds_image_when_missing(launcher: Launcher) -> None:
-    result = launcher.run("--", "verify-inputs", FAKE_HAS_IMAGE="0")
+def test_builds_on_every_run_quietly_before_running(launcher: Launcher) -> None:
+    result = launcher.run("--", "verify-inputs")
     build = result.call("build")
     assert build[build.index("-t") + 1] == IMAGE
     assert build[-1] == str(REPO)
+    assert "-q" in build
+    assert "--no-cache" not in build
+    assert not result.has("image")
     assert result.calls.index(build) < result.calls.index(result.call("run"))
 
 
-def test_does_not_build_when_image_exists(launcher: Launcher) -> None:
-    result = launcher.run("--", "verify-inputs")
-    assert not result.has("build")
-    assert result.call("image")[1:] == ["image", "inspect", IMAGE]
+def test_rebuild_flag_adds_no_cache_and_full_output(launcher: Launcher) -> None:
+    build = launcher.run("--rebuild", "--", "verify-inputs").call("build")
+    assert "--no-cache" in build
+    assert "-q" not in build
 
 
-def test_rebuild_flag_builds_even_if_image_exists(launcher: Launcher) -> None:
-    result = launcher.run("--rebuild", "--", "verify-inputs")
-    assert result.has("build")
-
-
-def test_build_failure_stops_before_run(launcher: Launcher) -> None:
-    broken = launcher.bin / "docker"
-    broken.write_text('#!/bin/sh\ncase "$1" in build) exit 9;; image) exit 1;; esac\n')
-    result = launcher.run("--", "verify-inputs")
+def test_build_failure_aborts_with_its_code_and_never_runs(launcher: Launcher) -> None:
+    result = launcher.run("--", "verify-inputs", FAKE_BUILD_RC="9")
     assert result.rc == 9
+    assert result.has("build")
+    assert not result.has("run")
+
+
+def test_literal_glob_arg_arrives_unexpanded(launcher: Launcher) -> None:
+    (launcher.tmp / "somefile").write_text("")
+    run = launcher.run("--", "build", "*", cwd=launcher.tmp).call("run")
+    assert run[-2:] == ["build", "*"]
 
 
 def test_mounts_quoted_with_spaces(tmp_path: Path) -> None:

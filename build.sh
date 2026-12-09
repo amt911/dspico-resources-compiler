@@ -71,8 +71,13 @@ if [ "${1:-}" = test ]; then
 	exec "$engine" run --rm dspico-test python3 -m pytest "$@"
 fi
 
-if [ "$rebuild" = 1 ] || ! "$engine" image inspect "$image" >/dev/null 2>&1; then
-	"$engine" build -t "$image" "$repo"
+# Always build: the layer cache makes it a near no-op, and it keeps the baked-in code in step
+# with the bind-mounted lock after a git pull. set -e aborts with the build's exit code.
+if [ "$rebuild" = 1 ]; then
+	"$engine" build --no-cache -t "$image" "$repo"
+else
+	echo "build.sh: updating image $image (use --rebuild for a full rebuild)" >&2
+	"$engine" build -q -t "$image" "$repo" >/dev/null
 fi
 
 abs_dir() {
@@ -87,8 +92,10 @@ outputs=$(abs_dir "${DSPICO_OUTPUTS:-$repo/outputs}")
 
 selinux=${DSPICO_SELINUX_PATH:-/sys/fs/selinux}
 relabel=
+lock_relabel=
 if [ "$is_podman" = 1 ] && [ -e "$selinux" ]; then
-	relabel=Z
+	relabel=Z # private label: only this container sees the user's inputs/outputs
+	lock_relabel=z # shared label: the repo file is mounted by other containers too
 fi
 
 lock_mode=ro
@@ -110,7 +117,7 @@ fi
 set -- "$@" -v "$inputs:/inputs:ro${relabel:+,$relabel}"
 set -- "$@" -v "$outputs:/outputs${relabel:+:$relabel}"
 set -- "$@" -v dspico-cache:/cache
-set -- "$@" -v "$repo/components.lock.json:/opt/dspico/components.lock.json:$lock_mode${relabel:+,$relabel}"
+set -- "$@" -v "$repo/components.lock.json:/opt/dspico/components.lock.json:$lock_mode${lock_relabel:+,$lock_relabel}"
 [ -z "${ENABLE_WRFUXXED+x}" ] || set -- "$@" -e "ENABLE_WRFUXXED=$ENABLE_WRFUXXED"
 [ -z "${ENABLE_NTRBOOT+x}" ] || set -- "$@" -e "ENABLE_NTRBOOT=$ENABLE_NTRBOOT"
 set -- "$@" "$image"

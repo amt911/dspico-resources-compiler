@@ -2,7 +2,7 @@
 # Stand-in for docker/podman in launcher tests. Installed under either name in a tmp bin dir.
 #   FAKE_LOG        file that receives one "CALL <name>" line, then one line per argument
 #   FAKE_VERSION    answer to "--version" (default depends on the name it is called by)
-#   FAKE_HAS_IMAGE  "0" makes "image inspect" fail (default: the image exists)
+#   FAKE_BUILD_RC   exit code of "build" (default 0)
 #   FAKE_RC         exit code of "run" (default 0)
 name=$(basename "$0")
 if [ -n "${FAKE_LOG:-}" ]; then
@@ -23,8 +23,8 @@ case "${1:-}" in
 		echo "Docker version 27.0.0, build fake"
 	fi
 	;;
-image)
-	[ "${FAKE_HAS_IMAGE:-1}" != 0 ]
+build)
+	exit "${FAKE_BUILD_RC:-0}"
 	;;
 run)
 	exit "${FAKE_RC:-0}"
