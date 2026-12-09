@@ -79,12 +79,17 @@ def update_lock(path: Path, runner: Runner) -> list[str]:
     updated: list[Component] = []
     for comp in lock.values():
         ref = f"refs/heads/{comp.branch}"
-        out = runner.run(["git", "ls-remote", comp.url, ref]).stdout.split()
-        if not out:
+        lines = runner.run(["git", "ls-remote", comp.url, ref]).stdout.splitlines()
+        if not lines:
             raise BuildError(f"{comp.name}: {comp.url} has no branch {comp.branch}")
-        new = out[0]
-        if not _SHA.fullmatch(new):
-            raise BuildError(f"unexpected ls-remote output for {comp.url} {comp.branch}: {out[0]}")
+        if len(lines) > 1:
+            raise BuildError(
+                f"{comp.name}: ls-remote returned {len(lines)} refs for {ref} at {comp.url}"
+            )
+        fields = lines[0].split("\t")
+        new = fields[0]
+        if len(fields) != 2 or fields[1] != ref or not _SHA.fullmatch(new):
+            raise BuildError(f"unexpected ls-remote output for {comp.url}: {lines[0]}")
         if new != comp.commit:
             changes.append(f"{comp.name}: {comp.commit[:7]} -> {new[:7]}")
             comp = replace(comp, commit=new)

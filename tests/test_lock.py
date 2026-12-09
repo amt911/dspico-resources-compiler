@@ -111,3 +111,40 @@ def test_update_lock_missing_branch_errors(tmp_path: Path) -> None:
     path = _write(tmp_path, _all())
     with pytest.raises(BuildError, match=r"example.com/.*develop"):
         update_lock(path, FakeRunner())
+
+
+def test_update_lock_queries_exact_branch_ref(tmp_path: Path) -> None:
+    path = _write(tmp_path, _all())
+    runner = FakeRunner()
+    update_lock_calls = []
+    for name in REQUIRED_COMPONENTS:
+        runner.on(
+            ["git", "ls-remote", f"https://example.com/{name}"],
+            stdout=f"{SHA}\trefs/heads/develop\n",
+        )
+    update_lock(path, runner)
+    update_lock_calls = [argv for argv, _ in runner.calls]
+    assert update_lock_calls
+    assert all(argv[-1] == "refs/heads/develop" for argv in update_lock_calls)
+
+
+def test_update_lock_more_than_one_ref_errors(tmp_path: Path) -> None:
+    path = _write(tmp_path, _all())
+    runner = FakeRunner()
+    for name in REQUIRED_COMPONENTS:
+        runner.on(
+            ["git", "ls-remote", f"https://example.com/{name}"],
+            stdout=f"{SHA}\trefs/heads/develop\n{'b' * 40}\trefs/heads/other/develop\n",
+        )
+    with pytest.raises(BuildError, match=r"2 refs"):
+        update_lock(path, runner)
+    assert load_lock(path)["dldi"].commit == SHA
+
+
+def test_update_lock_malformed_output_errors(tmp_path: Path) -> None:
+    path = _write(tmp_path, _all())
+    runner = FakeRunner()
+    for name in REQUIRED_COMPONENTS:
+        runner.on(["git", "ls-remote", f"https://example.com/{name}"], stdout="garbage\n")
+    with pytest.raises(BuildError, match="unexpected ls-remote output"):
+        update_lock(path, runner)
