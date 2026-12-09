@@ -37,6 +37,7 @@ gate_unit() {
 	build_test_image
 	in_image sh -eu -c '
 		export RUFF_CACHE_DIR=/tmp/ruff MYPY_CACHE_DIR=/tmp/mypy COVERAGE_FILE=/tmp/.coverage
+		shellcheck -s sh build.sh scripts/gate.sh tests/integration/run.sh tests/launchers/run_pwsh.sh
 		ruff check .
 		ruff format --check .
 		mypy --strict dspico_build tests
@@ -48,9 +49,10 @@ gate_unit() {
 
 gate_mutation() {
 	build_test_image
+	# shellcheck disable=SC2016  # the script is for the container's shell, $rc expands there
 	# --max-children caps mutmut; the container is capped too (verify the cgroup once, see the report).
 	"$engine" run --rm --memory 5g --cpus 4 "$test_image" sh -eu -c '
-		mutmut run --max-children 4 || echo "mutmut run exited $? (survivors are normal; the score decides)"
+		mutmut run --max-children 4 || { rc=$?; echo "mutmut run failed with exit code $rc" >&2; exit $rc; }
 		mutmut results --all true > /tmp/results.txt
 		python3 scripts/mutation_score.py /tmp/results.txt '"$mutation_floor"'
 	'

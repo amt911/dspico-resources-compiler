@@ -29,35 +29,17 @@ jobs:
       - run: scripts/gate.sh pwsh
 
   # build.ps1 on a real Windows runner, with a fake docker.cmd that records its arguments.
+  # Both PowerShells: pwsh 7.x and Windows PowerShell 5.1 (build.ps1 has 5.1-specific code).
   windows-smoke:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Run build.ps1 against a fake docker.cmd
+      - name: build.ps1 smoke (pwsh 7.x)
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $tmp = Join-Path $env:RUNNER_TEMP 'smoke'
-          $bin = Join-Path $tmp 'bin'
-          New-Item -ItemType Directory -Force -Path $bin, (Join-Path $tmp 'in') | Out-Null
-          $log = Join-Path $tmp 'docker.log'
-          Set-Content -Path (Join-Path $bin 'docker.cmd') -Value @(
-            '@echo off',
-            'echo %*>>"%FAKE_DOCKER_LOG%"',
-            'exit /b 0'
-          )
-          $env:FAKE_DOCKER_LOG = $log
-          $env:DSPICO_INPUTS = Join-Path $tmp 'in'
-          $env:DSPICO_OUTPUTS = Join-Path $tmp 'out'
-          $env:PATH = "$bin;$env:PATH"
-          & ./build.ps1 verify-inputs
-          if ($LASTEXITCODE -ne 0) { throw "build.ps1 exited $LASTEXITCODE" }
-          $lines = Get-Content $log
-          $lines
-          $run = @($lines | Where-Object { $_ -match '^run ' })
-          if ($run.Count -ne 1) { throw "expected one 'run' line, got $($run.Count)" }
-          if ($run[0] -notmatch 'dspico-compiler:') { throw 'run line lacks the image' }
-          if ($run[0] -notmatch '/inputs:ro') { throw 'run line lacks the read-only /inputs mount' }
+        run: ./tests/launchers/windows_smoke.ps1
+      - name: build.ps1 smoke (Windows PowerShell 5.1)
+        shell: powershell
+        run: ./tests/launchers/windows_smoke.ps1
 
   # The app image builds and starts on both architectures.
   image:
@@ -75,6 +57,10 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker build --target app -t dspico-app:ci .
       - run: docker run --rm dspico-app:ci --help
+      - name: Toolchain is present and runs as an arbitrary user
+        run: >-
+          docker run --rm --user 4321 --entrypoint sh dspico-app:ci -c
+          'arm-none-eabi-gcc --version && test -x "$DLDITOOL"'
 
   # Real build against stub inputs: clones upstream, needs network, takes minutes.
   integration:

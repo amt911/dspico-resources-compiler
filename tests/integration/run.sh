@@ -5,9 +5,17 @@
 # Usage: tests/integration/run.sh      (prints PASS/FAIL per case, exits 1 on any FAIL)
 set -u
 
+# A host with these set would turn the stub builds into variant builds.
+unset ENABLE_NTRBOOT ENABLE_WRFUXXED
+
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT INT TERM
+tmp=$(mktemp -d) || exit 1
+if [ -z "$tmp" ] || [ ! -d "$tmp" ]; then
+	echo "mktemp -d returned no directory" >&2
+	exit 1
+fi
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 130' INT TERM
 failures=0
 
 fail() {
@@ -75,39 +83,62 @@ test_required_ntrboot_without_inputs_fails() {
 	fi
 }
 
-test_build_reaches_encryption_with_stubs() {
-	name=test_build_reaches_encryption_with_stubs
-	fresh_dirs encrypt
-	mkdir -p "$DSPICO_OUTPUTS/dspico"
-	echo previous >"$DSPICO_OUTPUTS/dspico/SENTINEL"
+# A full build from upstream with stub keys: the only end-to-end evidence for steps 4-8 on the
+# pinned toolchain. NOTE: every artifact is built from zero-filled stub Blowfish tables, so
+# NONE of them is bootable; this proves the pipeline runs and lays out the SD card, nothing more.
+test_build_completes_with_stubs() {
+	name=test_build_completes_with_stubs
+	fresh_dirs full
 	run_build build
-	if ! has "\[1/8\] dldi" || ! has "\[2/8\] bootloader" || ! has "\[3/8\] encrypt"; then
-		fail "$name" "steps 1-3 did not all start (exit $status); see the tail below"
+	if [ "$status" -ne 0 ]; then
+		fail "$name" "exit $status, expected 0; see the tail below"
 		tail -n 25 "$log"
 		return
 	fi
-	if [ "$status" -ne 0 ]; then
-		# Only the encrypt step or later may fail (a failed run is discarded by the staging
-		# swap, so the DLDI and bootloader results are asserted from the log, not from files).
-		error_line=$(grep -n '^ERROR:' "$log" | head -n 1 | cut -d: -f1)
-		encrypt_line=$(grep -n '\[3/8\] encrypt' "$log" | head -n 1 | cut -d: -f1)
-		if [ -z "$error_line" ] || [ "$error_line" -lt "$encrypt_line" ]; then
-			fail "$name" "exit $status before the encrypt step started"
-			tail -n 25 "$log"
+	for step in "1/8] dldi" "2/8] bootloader" "3/8] encrypt" "8/8] sd_card"; do
+		if ! has "\\[$step"; then
+			fail "$name" "log lacks step [$step"
 			return
 		fi
-		if [ "$(cat "$DSPICO_OUTPUTS/dspico/SENTINEL" 2>/dev/null)" != previous ]; then
-			fail "$name" "previous outputs were not left untouched by the failed run"
+	done
+	out="$DSPICO_OUTPUTS/dspico"
+	for rel in sd_card/_picoboot.nds sd_card/_pico/picoLoader7.bin sd_card/_pico/picoLoader9.bin \
+		sd_card/_pico/aplist.bin sd_card/_pico/savelist.bin sd_card/_pico/patchlist.bin \
+		firmware/DSpico.uf2 BUILD_INFO.json; do
+		if [ ! -s "$out/$rel" ]; then
+			fail "$name" "missing or empty output: $rel"
 			return
 		fi
+	done
+	if ! grep -q '"toolchain": "blocksds v1.20.0' "$out/BUILD_INFO.json"; then
+		fail "$name" "BUILD_INFO.json does not name blocksds v1.20.0"
+		return
 	fi
 	pass "$name"
+}
+
+# A failed run must leave the previous outputs alone.
+test_failed_build_keeps_previous_outputs() {
+	name=test_failed_build_keeps_previous_outputs
+	fresh_dirs keep
+	mkdir -p "$DSPICO_OUTPUTS/dspico"
+	echo previous >"$DSPICO_OUTPUTS/dspico/SENTINEL"
+	head -c 100 /dev/zero >"$DSPICO_INPUTS/blowfish/biosnds7.rom"
+	run_build build
+	if [ "$status" -ne 1 ]; then
+		fail "$name" "exit $status, expected 1"
+	elif [ "$(cat "$DSPICO_OUTPUTS/dspico/SENTINEL" 2>/dev/null)" != previous ]; then
+		fail "$name" "previous outputs were not left untouched"
+	else
+		pass "$name"
+	fi
 }
 
 test_verify_inputs_warns_on_stub_hashes
 test_wrong_size_bios_fails_loudly
 test_required_ntrboot_without_inputs_fails
-test_build_reaches_encryption_with_stubs
+test_failed_build_keeps_previous_outputs
+test_build_completes_with_stubs
 
 if [ "$failures" -ne 0 ]; then
 	echo "$failures integration case(s) failed" >&2

@@ -67,7 +67,9 @@ def test_no_wonderful_bootstrap_or_pacman_left() -> None:
 
 
 def test_world_readable_assertion_kept() -> None:
-    assert "find /opt/wonderful ! -perm -o+r" in DOCKERFILE
+    assert "find /opt/wonderful" in DOCKERFILE
+    assert "! -perm -o+r" in DOCKERFILE
+    assert "-type d ! -perm -o+x" in DOCKERFILE
 
 
 def test_app_entrypoint_and_env() -> None:

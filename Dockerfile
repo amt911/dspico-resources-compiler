@@ -64,7 +64,7 @@ RUN set -eux; \
 
 COPY --from=blocksds /opt/wonderful /opt/wonderful
 # The runtime UID is arbitrary: the whole tree must be world-readable (asserted, not fixed by a chmod layer).
-RUN test -z "$(find /opt/wonderful ! -perm -o+r -print -quit)" \
+RUN test -z "$(find /opt/wonderful \( ! -perm -o+r -o -type d ! -perm -o+x \) -print -quit)" \
 	&& ln -sfn /opt/wonderful/thirdparty/blocksds /opt/blocksds
 
 # What the official image exports; the Python runner does not use a login shell.
