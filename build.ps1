@@ -9,8 +9,8 @@ Env: DSPICO_ENGINE, DSPICO_INPUTS (default .\inputs), DSPICO_OUTPUTS (default .\
      ENABLE_WRFUXXED, ENABLE_NTRBOOT (forwarded when set), DSPICO_SELINUX_PATH (test hook).
 Options come first ("-Engine podman" or "-Engine:podman", "-Rebuild" or "-Rebuild:$false"); "--" ends them.
 Exit code is the engine's. On Windows PowerShell 5.1 native argument passing mangles embedded double
-quotes, empty strings and trailing backslashes, so pipeline/pytest args are escaped for the Windows
-command line first (ConvertTo-WindowsArg); pwsh 7 passes them intact.
+quotes, empty strings and trailing backslashes, so pipeline/pytest args are escaped (also on pwsh 7.0-7.2) for the Windows
+command line first (ConvertTo-WindowsArg); pwsh 7.3+ passes them intact.
 #>
 $ErrorActionPreference = 'Stop'
 
@@ -41,10 +41,15 @@ function ConvertTo-WindowsArg([string]$Arg) {
     $escaped
 }
 
-# Arguments for the engine, escaped only where PowerShell 5.1 would mangle them.
+# PowerShell before 7.3 (5.1 and 7.0-7.2) passes native arguments with the legacy, quote-mangling rules.
+function Test-NeedsWindowsArgEscaping([int]$Major, [int]$Minor) {
+    ($Major -lt 7) -or (($Major -eq 7) -and ($Minor -lt 3))
+}
+
+# Arguments for the engine, escaped only where PowerShell would mangle them.
 function Format-EngineArg([object[]]$Values) {
     foreach ($v in $Values) {
-        if ($PSVersionTable.PSVersion.Major -lt 7) { ConvertTo-WindowsArg ([string]$v) } else { [string]$v }
+        if (Test-NeedsWindowsArgEscaping $PSVersionTable.PSVersion.Major $PSVersionTable.PSVersion.Minor) { ConvertTo-WindowsArg ([string]$v) } else { [string]$v }
     }
 }
 
@@ -69,28 +74,21 @@ $Rebuild = $false
 $passArgs = @($args)
 while ($passArgs.Count -gt 0) {
     $first = [string]$passArgs[0]
-    if ($first -match '^--?engine:(.+)$') {
-        $Engine = $Matches[1]
-        $passArgs = @($passArgs | Select-Object -Skip 1)
-    }
-    elseif ($first -in '-Engine', '--engine') {
+    if ($first -match '^--?engine:?$') {
+        # Run from a prompt, "-Engine:docker" arrives as "-Engine:" and "docker"; "-File" splits it as well.
         if ($passArgs.Count -lt 2) { Exit-Launcher '-Engine needs docker or podman' 2 }
         $Engine = [string]$passArgs[1]
         $passArgs = @($passArgs | Select-Object -Skip 2)
     }
-    elseif ($first -in '-Rebuild', '--rebuild') {
-        # PowerShell splits "-Rebuild:$false" into "-Rebuild" and the boolean "False".
+    elseif ($first -match '^--?rebuild(:?)$') {
+        # "-Rebuild:$false" arrives as "-Rebuild:" and a [bool]; a literal word "True" is never a value.
         $Rebuild = $true
         $skip = 1
-        if (($passArgs.Count -ge 2) -and (([string]$passArgs[1]) -cin 'True', 'False')) {
-            $Rebuild = [string]$passArgs[1] -ceq 'True'
+        if (($passArgs.Count -ge 2) -and ($passArgs[1] -is [bool])) {
+            $Rebuild = $passArgs[1]
             $skip = 2
         }
         $passArgs = @($passArgs | Select-Object -Skip $skip)
-    }
-    elseif ($first -match '^--?rebuild:(.*)$') {
-        $Rebuild = $Matches[1] -notin '$false', 'false', '0'
-        $passArgs = @($passArgs | Select-Object -Skip 1)
     }
     elseif ($first -eq '--') {
         $passArgs = @($passArgs | Select-Object -Skip 1)

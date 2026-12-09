@@ -46,7 +46,7 @@ function Set-FakeUname($L, [string]$System, [string]$Release) {
 
 # Runs build.ps1 in a child pwsh with a controlled environment; returns rc, output and the
 # engine calls the fake logged (each call: @(name, arg1, arg2, ...)).
-function Invoke-Launcher($L, [string[]]$Arguments = @(), [hashtable]$Env = @{}, [string]$Cwd = $null, [string]$Script = $BuildPs1) {
+function Invoke-Launcher($L, [string[]]$Arguments = @(), [hashtable]$Env = @{}, [string]$Cwd = $null, [string]$Script = $BuildPs1, [string]$InProc = '') {
     $vars = @{
         PATH = "$($L.Bin):$SystemPath"; FAKE_LOG = $L.Log
         DSPICO_INPUTS = $L.Inputs; DSPICO_OUTPUTS = $L.Outputs
@@ -59,7 +59,8 @@ function Invoke-Launcher($L, [string[]]$Arguments = @(), [hashtable]$Env = @{}, 
     try {
         foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n, $null) }
         foreach ($k in $vars.Keys) { [Environment]::SetEnvironmentVariable($k, $vars[$k]) }
-        $out = & $Pwsh -NoProfile -File $Script @Arguments 2>&1 | Out-String
+        if ($InProc) { $out = & $Pwsh -NoProfile -Command $InProc 2>&1 | Out-String }
+        else { $out = & $Pwsh -NoProfile -File $Script @Arguments 2>&1 | Out-String }
         $rc = $LASTEXITCODE
     }
     finally {
@@ -377,15 +378,43 @@ function Test-EngineOptionWithoutValueExits2 {
     Remove-Launcher $l
 }
 
-function Test-ColonFormsAccepted {
+function Test-ColonFormEngineViaFile {
     $l = New-Launcher @('docker', 'podman')
-    $r = Invoke-Launcher $l @('-Engine:podman', '-Rebuild:$true', '--', 'x')
+    $r = Invoke-Launcher $l @('-Engine:podman', '--', 'x')
+    Assert-Equal ($r.Calls | ForEach-Object { $_[0] } | Select-Object -Unique) 'podman' 'engine'
+    Remove-Launcher $l
+}
+
+# Windows users run "& .\build.ps1 ..." from a prompt: $args then holds "-Engine:", value, ...
+function Test-ColonFormsInProcess {
+    $l = New-Launcher @('docker', 'podman')
+    $r = Invoke-Launcher $l @() @{} $null $BuildPs1 "& '$BuildPs1' -Engine:podman -Rebuild:`$true -- x"
     Assert-Equal ($r.Calls | ForEach-Object { $_[0] } | Select-Object -Unique) 'podman' 'engine'
     Assert-True ((Get-Call $r 'build') -contains '--no-cache') '-Rebuild:$true must rebuild'
     Remove-Item $l.Log
-    $r = Invoke-Launcher $l @('-Rebuild:$false', '--', 'x')
-    Assert-True (-not ((Get-Call $r 'build') -contains '--no-cache')) '-Rebuild:$false must not rebuild'
+    $r = Invoke-Launcher $l @() @{} $null $BuildPs1 "& '$BuildPs1' -Rebuild:`$false x"
+    $build = Get-Call $r 'build'
+    Assert-True (-not ($build -contains '--no-cache')) '-Rebuild:$false must not rebuild'
+    Assert-Equal (Get-Call $r 'run')[-1] 'x' 'pipeline arg after the false switch'
     Remove-Launcher $l
+}
+
+function Test-InProcessBareRebuildKeepsLiteralTrueAsPipelineArg {
+    $l = New-Launcher
+    $r = Invoke-Launcher $l @() @{} $null $BuildPs1 "& '$BuildPs1' -Rebuild True"
+    Assert-True ((Get-Call $r 'build') -contains '--no-cache') '-Rebuild must rebuild'
+    Assert-Equal (Get-Call $r 'run')[-1] 'True' 'literal True stays a pipeline arg'
+    Remove-Launcher $l
+}
+
+function Test-WindowsArgEscapingGateCoversLegacyPwsh7 {
+    Import-LauncherFunction 'Test-NeedsWindowsArgEscaping'
+    Assert-True (Test-NeedsWindowsArgEscaping 5 1) '5.1'
+    Assert-True (Test-NeedsWindowsArgEscaping 7 0) '7.0'
+    Assert-True (Test-NeedsWindowsArgEscaping 7 2) '7.2'
+    Assert-True (-not (Test-NeedsWindowsArgEscaping 7 3)) '7.3'
+    Assert-True (-not (Test-NeedsWindowsArgEscaping 7 4)) '7.4'
+    Assert-True (-not (Test-NeedsWindowsArgEscaping 8 0)) '8.0'
 }
 
 function Test-UnknownOptionReachesRunAfterImage {
