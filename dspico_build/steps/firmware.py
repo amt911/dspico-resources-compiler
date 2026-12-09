@@ -7,7 +7,7 @@ from pathlib import Path
 from dspico_build.context import BuildContext
 from dspico_build.errors import BuildError
 from dspico_build.sources import checkout
-from dspico_build.steps.common import find_one
+from dspico_build.steps.common import find_one, require_file
 
 _MACRO = re.compile(r"^(\s*)#\s*(DSPICO_ENABLE_WRFUXXED)", re.MULTILINE)
 
@@ -24,8 +24,7 @@ def enable_wrfuxxed_macro(cmakelists: Path) -> None:
 
 
 def _copy_slot(src: Path, dest: Path) -> None:
-    if not src.is_file():
-        raise BuildError(f"missing input for {dest.parent.name}/{dest.name}: {src}")
+    require_file(src, f"input for {dest.parent.name}/{dest.name}")
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(src, dest)
 
@@ -60,8 +59,7 @@ def place_roms(ctx: BuildContext, repo: Path) -> dict[str, str]:
                 str(target),
             ]
         )
-        if not target.is_file():
-            raise BuildError(f"firm_to_nds.py did not produce {target}")
+        require_file(target, "firm_to_nds.py output")
         slots["roms/ntrboot.nds"] = "ntrboot/boot9strap_ntr.firm (converted)"
         if ctx.features.ntrboot_dsi:
             _copy_slot(gcd, roms / "ntrbootdsi.nds")

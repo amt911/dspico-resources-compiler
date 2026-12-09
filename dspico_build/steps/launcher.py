@@ -5,16 +5,14 @@ import shutil
 from dspico_build.context import BuildContext
 from dspico_build.errors import BuildError
 from dspico_build.sources import checkout
-from dspico_build.steps.common import make
+from dspico_build.steps.common import make, require_file
 
 
 def run(ctx: BuildContext) -> None:
     repo = checkout(ctx.lock["pico-launcher"], ctx.cache, ctx.work, ctx.runner, submodules=True)
     make(ctx, repo)
-    nds = repo / "LAUNCHER.nds"
+    nds = require_file(repo / "LAUNCHER.nds", "pico-launcher output LAUNCHER.nds")
     pico = repo / "_pico"
-    if not nds.is_file():
-        raise BuildError(f"pico-launcher did not produce LAUNCHER.nds: {nds}")
     if not pico.is_dir():
         raise BuildError(f"pico-launcher did not produce the _pico directory: {pico}")
     out = ctx.stage / "pico-launcher"

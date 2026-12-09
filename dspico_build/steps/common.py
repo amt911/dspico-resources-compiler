@@ -10,6 +10,13 @@ from dspico_build.errors import BuildError
 _DEFAULT_DLDITOOL = "/opt/wonderful/thirdparty/blocksds/core/tools/dlditool/dlditool"
 
 
+def require_file(path: Path, what: str) -> Path:
+    """`path` itself when it is a file; otherwise a BuildError naming `what` was expected."""
+    if not path.is_file():
+        raise BuildError(f"missing {what}: {path}")
+    return path
+
+
 def make(ctx: BuildContext, repo: Path, *args: str) -> None:
     """Run `male` (Wonderful's make wrapper) when present, plain parallel `make` otherwise."""
     cmd = ["male"] if shutil.which("male") else ["make", f"-j{os.cpu_count() or 1}"]

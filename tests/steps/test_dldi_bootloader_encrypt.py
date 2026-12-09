@@ -222,3 +222,27 @@ def test_encrypt_large_rom_not_copied(ctx: BuildContext, monkeypatch: pytest.Mon
     encrypt.run(ctx)
     assert _SEEN[0] == [40000]
     assert _SEEN[1] == [ctx.stage / "bootloader"]
+
+
+def test_encrypt_announces_padding(
+    ctx: BuildContext, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _full_encrypt(ctx, monkeypatch, produce_output=True, rom_size=1000)
+    encrypt.run(ctx)
+    assert "padded" in capsys.readouterr().out.lower()
+
+
+def test_encrypt_large_rom_prints_no_padding_notice(
+    ctx: BuildContext, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _full_encrypt(ctx, monkeypatch, produce_output=True, rom_size=40000)
+    encrypt.run(ctx)
+    assert "padded" not in capsys.readouterr().out.lower()
+
+
+def test_require_file_returns_path_and_names_what(tmp_path: Path) -> None:
+    present = tmp_path / "a.bin"
+    present.write_bytes(b"x")
+    assert common.require_file(present, "thing") == present
+    with pytest.raises(BuildError, match=r"missing thing: .*nope\.bin"):
+        common.require_file(tmp_path / "nope.bin", "thing")

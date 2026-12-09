@@ -6,7 +6,7 @@ from pathlib import Path
 from dspico_build.context import BuildContext
 from dspico_build.errors import BuildError
 from dspico_build.sources import checkout
-from dspico_build.steps.common import make
+from dspico_build.steps.common import make, require_file
 
 DATA_FILES = ("aplist.bin", "savelist.bin", "patchlist.bin")
 
@@ -24,19 +24,17 @@ def _picoloader9(repo: Path) -> Path:
     raise BuildError(f"ambiguous picoLoader9 binaries in {repo}: {listing}")
 
 
-def _required(path: Path) -> Path:
-    if not path.is_file():
-        raise BuildError(f"pico-loader did not produce {path.name}: {path}")
-    return path
+def _built(repo: Path, rel: str) -> Path:
+    return require_file(repo / rel, f"pico-loader output {rel}")
 
 
 def run(ctx: BuildContext) -> None:
     repo = checkout(ctx.lock["pico-loader"], ctx.cache, ctx.work, ctx.runner, submodules=True)
     make(ctx, repo)
     files = {
-        "picoLoader7.bin": _required(repo / "picoLoader7.bin"),
+        "picoLoader7.bin": _built(repo, "picoLoader7.bin"),
         "picoLoader9.bin": _picoloader9(repo),
-        **{name: _required(repo / "data" / name) for name in DATA_FILES},
+        **{name: _built(repo, f"data/{name}") for name in DATA_FILES},
     }
     out = ctx.stage / "pico-loader"
     out.mkdir(parents=True, exist_ok=True)
