@@ -16,9 +16,14 @@ The same steps work on **Linux, macOS and Windows**. The only program you instal
 | TWL | The Nintendo DSi. "TWL keys" are the DSi version of those keys. |
 | Blowfish tables | Those keys, taken from a BIOS dump of your own console. The build needs them to encrypt the DSpico bootloader. |
 | BIOS dump | A copy of a console's internal ROM, made on your own console. |
-| WRFUxxed | An exploit that starts the DSpico launcher on a DSi or 3DS. Optional. |
+| WRFUxxed | An exploit that starts the Pico Launcher on a DSi or 3DS in DSi mode. Optional. |
 | ntrboot | Booting custom firmware from the cartridge slot at power-on: boot9strap on a 3DS, a GCD-signed ROM on a DSi. Optional. |
-| Container engine | Docker or Podman. It runs the build in an isolated Linux box, so nothing else gets installed on your computer. |
+| Container engine | Docker or Podman. It runs the build in an isolated Linux box (a *container*, made from an *image*), so nothing else gets installed on your computer. |
+| Build script | `build.sh` (Linux, macOS, WSL) or `build.ps1` (Windows): the one command you run. Not to be confused with the *Pico Launcher*, the menu you see on the console. |
+| SHA-1 | A fingerprint of a file. Two files with the same SHA-1 are the same file. |
+| UF2, BOOTSEL | `.uf2` is the firmware file format of the Raspberry Pi Pico inside the DSpico. Holding its BOOTSEL button while plugging it in makes it appear as a USB drive you can copy the `.uf2` to. |
+| GodMode9, boot9strap | 3DS homebrew tools: GodMode9 can dump BIOS files; boot9strap is the 3DS custom firmware that ntrboot starts. |
+| WSL | Windows Subsystem for Linux: a Linux terminal inside Windows. Docker Desktop uses it. |
 
 ## 1. Install a container engine
 
@@ -29,6 +34,10 @@ The same steps work on **Linux, macOS and Windows**. The only program you instal
 | Linux | Docker Engine (`docker.io` or `docker-ce` package) or Podman (`podman` package) |
 
 Start the engine before you build: open Docker Desktop, or run `podman machine start` on macOS and Windows.
+On Windows, Docker Desktop must use Linux containers with the WSL 2 backend (its default).
+
+You also need an internet connection for the first build and several GB of free disk space (the build
+image alone is about 4.5 GB).
 
 ## 2. Get this repository
 
@@ -73,11 +82,14 @@ Run these in the repository folder. Use the column for your system:
 | Check the inputs | `./build.sh -- verify-inputs` | `.\build.ps1 -- verify-inputs` |
 | Build | `./build.sh` | `.\build.ps1` |
 
-`verify-inputs` prints `ok`, `warning` or `error` for each file and builds nothing. Fix every `error`
-before you build.
+The very first command, even `verify-inputs`, prepares the container image first: expect several
+minutes with little output. Later runs reuse it and start in seconds.
 
-The first build takes a while: it builds the container image and downloads the components. Later builds
-reuse both and are much faster. Each step prints a line such as `[3/8] encrypt`; a finished build ends
+`verify-inputs` then prints `ok`, `warning` or `error` for each file and builds nothing. Fix every
+`error` before you build.
+
+The first build also downloads the components, so it takes a while too. Later builds reuse them and are
+much faster. Each step prints a line such as `[3/8] encrypt`; a finished build ends
 with `[8/8] sd_card`.
 
 If a build fails, your previous `outputs/dspico/` stays as it was.
@@ -89,7 +101,8 @@ If a build fails, your previous `outputs/dspico/` stays as it was.
 2. **Prepare the SD card.** Format it as FAT32 (32 KB clusters recommended; the Windows formatter can
    fail on big cards, see [dsi.cfw.guide](https://dsi.cfw.guide/sd-card-setup.html)). Copy everything
    **inside** `outputs/dspico/sd_card/` to the root of the card, and your games to `roms/`.
-3. **Boot.** SD card in the DSpico, DSpico in the console, power on. You should see the launcher.
+3. **Boot.** SD card in the DSpico, DSpico in the console, power on. You should see the Pico Launcher.
+   On a DSi or 3DS with WRFUxxed, the launcher appears after the exploit has run.
 4. **DSiWare** needs `_pico/biosnds7.rom` on the SD card. The build does not copy your BIOS dump there;
    copy it yourself if you want DSiWare.
 5. **ntrboot** (only if you built it): power the DSpico over USB first, then follow
@@ -132,7 +145,7 @@ into each slot.
 
 ## Everyday commands
 
-Launcher options go first. Everything after `--` goes to the build itself.
+Build-script options (like `--rebuild`) go first. Everything after `--` goes to the build itself.
 
 | What | Linux, macOS, WSL | Windows (PowerShell) |
 | --- | --- | --- |
@@ -173,8 +186,8 @@ outputs/dspico/
 ├── bootloader/BOOTLOADER.nds
 ├── encryptor/default.nds   # the encrypted bootloader
 ├── wrfuxxed/               # only when WRFUxxed is built
-├── pico-loader/
-└── pico-launcher/
+├── pico-loader/            # picoLoader7.bin, picoLoader9.bin, aplist.bin, savelist.bin, patchlist.bin
+└── pico-launcher/          # LAUNCHER.nds and _pico/
 ```
 
 Only `firmware/DSpico.uf2` and the contents of `sd_card/` go on the device. The other folders hold the
@@ -186,33 +199,40 @@ separate pieces, kept for reference.
 
 `.\build.ps1 : File ... cannot be loaded because running scripts is disabled on this system.`
 
-Windows blocks PowerShell scripts by default. Either run it with the policy bypassed for that one run:
-
-```
-powershell -ExecutionPolicy Bypass -File .\build.ps1
-```
-
-or allow local scripts for your user, once:
+Windows blocks PowerShell scripts by default. Allow local scripts for your user, once:
 
 ```
 Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 ```
 
-If you downloaded the ZIP instead of using `git clone`, Windows also marks the files as downloaded from
-the internet. Unblock them once, in the repository folder: `Get-ChildItem -Recurse | Unblock-File`.
+or, if you prefer not to change that setting, allow them only in the current PowerShell window:
+
+```
+Set-ExecutionPolicy -Scope Process Bypass
+```
+
+If you downloaded the ZIP instead of using `git clone`, Windows also marks the script as downloaded from
+the internet. Unblock it once, in the repository folder: `Unblock-File .\build.ps1`.
 
 ### Windows: `/bin/sh^M: bad interpreter` in WSL or Git Bash
 
-The scripts were checked out with Windows line endings. Clone the repository again; the `.gitattributes`
-file keeps new clones correct. To fix an existing clone instead (this discards local edits):
-`git rm --cached -r .` then `git reset --hard`.
+The scripts were checked out with Windows line endings, by a clone made before the repository had a
+`.gitattributes` file. Clone the repository again, or fix the existing clone (this discards local edits):
+
+```
+git pull
+git rm --cached -r .
+git reset --hard
+```
+
+`git pull` brings in `.gitattributes`; the other two commands check every file out again with it.
 
 ### Engine problems
 
 - **`no container engine found`** (exit code 2): install Docker or Podman, start it, and open a new terminal.
-- **`Cannot connect to the Docker daemon`** or a Podman connection error: the engine is not running. Open Docker Desktop, or run `podman machine start`.
-- **`docker` is really Podman** (the `podman-docker` package on Linux): detected automatically; nothing to do.
-- **Permission denied on Fedora or RHEL with Podman** (SELinux): the launcher already relabels the folders it mounts. If it persists, check `ls -Z` on your `inputs/` and `outputs/` folders.
+- **The engine is not running**: Linux shows `Cannot connect to the Docker daemon`, Docker Desktop on Windows shows `error during connect ... dockerDesktopLinuxEngine`, Podman shows a connection error. Open Docker Desktop, or run `podman machine start` (Linux: `sudo systemctl start docker`).
+- **`docker` is really Podman** (the `podman-docker` package on Linux): detected automatically, and your output files stay owned by you. To skip the detection, use `--engine podman`.
+- **Permission denied on Fedora or RHEL with Podman** (SELinux): the build script already relabels the folders it mounts. If it persists, check `ls -Z` on your `inputs/` and `outputs/` folders.
 - **`COPY --chmod` fails while the image builds**: your Docker is older than version 23. Update it, set `DOCKER_BUILDKIT=1`, or use Podman.
 
 ### Input problems
@@ -238,10 +258,10 @@ file keeps new clones correct. To fix an existing clone instead (this discards l
 What has been tried, and what has not:
 
 - **Linux**: the full build runs end to end (with stand-in inputs), with Podman.
-- **macOS and Windows**: the launchers are covered by automated tests, and CI runs a Windows smoke test of
-  `build.ps1` on every change. Neither has been tried on a real Mac or Windows computer by the
-  maintainers yet. Reports are welcome.
-- **arm64** (Apple Silicon, ARM Linux): the image is meant to build natively; CI builds it for arm64 on every change.
+- **macOS and Windows**: the build scripts are covered by automated tests run on Linux. A CI workflow
+  with a Windows smoke test is set up but has not run yet, and neither system has been tried on a real
+  Mac or Windows computer by the maintainers. Reports are welcome.
+- **arm64** (Apple Silicon, ARM Linux): the image is meant to build natively; the CI arm64 build is set up but has not run yet.
 - **Real consoles**: whether the result boots is only proven on a console. Please report what
   [docs/HARDWARE-CHECKLIST.md](docs/HARDWARE-CHECKLIST.md) shows.
 
