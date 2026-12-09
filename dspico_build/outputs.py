@@ -46,7 +46,8 @@ def write_build_info(stage: Path, ctx: BuildContext, report: InputReport, toolch
             "notes": list(feats.notes),
         },
         "inputs": dict(report.present),
-        "warnings": list(report.warnings),
+        "warnings": [*report.warnings, *feats.warnings],
+        "firmware_slots": ctx.info.get("firmware_slots", {}),
         "toolchain": toolchain,
     }
     path = stage / "BUILD_INFO.json"

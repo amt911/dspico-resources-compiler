@@ -66,6 +66,10 @@ def test_staged_output_keeps_old_on_failure(tmp_path: Path, exc: BaseException) 
 
 def test_build_info_has_commits_and_input_hashes(tmp_path: Path) -> None:
     ctx = _ctx(tmp_path)
+    ctx.features = Features(
+        wrfuxxed=True, ntrboot_3ds=False, ntrboot_dsi=True, notes=("n1",), warnings=("fw1",)
+    )
+    ctx.info["firmware_slots"] = {"roms/default.nds": "encrypted bootloader"}
     stage = tmp_path / "stage"
     stage.mkdir()
     report = InputReport(present={"blowfish/a.bin": "1" * 40}, warnings=["w1"])
@@ -80,7 +84,8 @@ def test_build_info_has_commits_and_input_hashes(tmp_path: Path) -> None:
         },
         "features": {"wrfuxxed": True, "ntrboot_3ds": False, "ntrboot_dsi": True, "notes": ["n1"]},
         "inputs": {"blowfish/a.bin": "1" * 40},
-        "warnings": ["w1"],
+        "warnings": ["w1", "fw1"],
+        "firmware_slots": {"roms/default.nds": "encrypted bootloader"},
         "toolchain": "tc-1.0",
     }
     assert str(tmp_path) not in text

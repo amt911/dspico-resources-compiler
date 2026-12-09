@@ -212,3 +212,16 @@ def test_cli_unreadable_toolchain_file_builds_with_unknown(
     monkeypatch.setattr(cli, "TOOLCHAIN_FILE", bad)
     assert cli.main([*_paths(tmp_path), "build"], {}) == 0
     assert got["toolchain"] == "unknown"
+
+
+def test_cli_prints_feature_warnings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(pipeline, "run_build", lambda *a, **k: None)
+    args = _paths(tmp_path)
+    (tmp_path / "inputs/ntrboot").mkdir()
+    (tmp_path / "inputs/ntrboot/default.gcd").write_bytes(b"gcd")
+    assert cli.main([*args, "build"], {}) == 0
+    assert "warning: partial ntrboot set: default.gcd without boot9strap_ntr.firm" in (
+        capsys.readouterr().out
+    )

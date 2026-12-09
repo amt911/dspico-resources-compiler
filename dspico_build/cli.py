@@ -71,6 +71,8 @@ def _build(args: argparse.Namespace, env: Mapping[str, str]) -> int:
     )
     for note in features.notes:
         print(note)
+    for warning in features.warnings:
+        print(f"warning: {warning}")
     run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{secrets.token_hex(3)}"
     # everything that can fail comes before the work dir exists
     lock = load_lock(args.lock)

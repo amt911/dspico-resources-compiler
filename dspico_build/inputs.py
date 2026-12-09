@@ -46,6 +46,7 @@ class Features:
     ntrboot_3ds: bool
     ntrboot_dsi: bool
     notes: tuple[str, ...]
+    warnings: tuple[str, ...] = ()
 
 
 def _sha1(path: Path) -> str:
@@ -103,6 +104,7 @@ def select_features(root: Path, *, require_wrfuxxed: bool, require_ntrboot: bool
     has_firm = (root / _FIRM).is_file()
     has_gcd = (root / _GCD).is_file()
     notes: list[str] = []
+    warnings: list[str] = []
 
     if require_wrfuxxed and not has_wrfu:
         raise BuildError(f"--wrfuxxed requires {_WRFU}, which is missing")
@@ -120,12 +122,21 @@ def select_features(root: Path, *, require_wrfuxxed: bool, require_ntrboot: bool
         notes.append(f"ntrboot 3DS enabled: {_FIRM} present")
     if has_gcd:
         notes.append(f"ntrboot DSi enabled: {_GCD} present")
+    if has_firm and not has_gcd:
+        warnings.append(
+            "partial ntrboot set: boot9strap_ntr.firm without default.gcd, "
+            "DSi ntrboot is unavailable"
+        )
     if has_gcd and not has_firm:
         ntrboot_dsi = True
         notes.append("only default.gcd present: served on DSi and 3DS")
+        warnings.append(
+            "partial ntrboot set: default.gcd without boot9strap_ntr.firm, "
+            "it is served on DSi and 3DS"
+        )
     if not (has_firm or has_gcd):
         notes.append(f"ntrboot disabled: {_FIRM} and {_GCD} absent")
-    return Features(has_wrfu, ntrboot_3ds, ntrboot_dsi, tuple(notes))
+    return Features(has_wrfu, ntrboot_3ds, ntrboot_dsi, tuple(notes), tuple(warnings))
 
 
 def flags_from_env(env: Mapping[str, str]) -> tuple[bool, bool]:

@@ -139,6 +139,9 @@ def test_ntrboot_firm_only(tmp_path: Path) -> None:
     f = select_features(tmp_path, require_wrfuxxed=False, require_ntrboot=False)
     assert (f.ntrboot_3ds, f.ntrboot_dsi) == (True, False)
     assert any("ntrboot 3DS enabled: ntrboot/boot9strap_ntr.firm present" == n for n in f.notes)
+    assert f.warnings == (
+        "partial ntrboot set: boot9strap_ntr.firm without default.gcd, DSi ntrboot is unavailable",
+    )
 
 
 def test_ntrboot_gcd_only(tmp_path: Path) -> None:
@@ -146,6 +149,16 @@ def test_ntrboot_gcd_only(tmp_path: Path) -> None:
     f = select_features(tmp_path, require_wrfuxxed=False, require_ntrboot=False)
     assert (f.ntrboot_3ds, f.ntrboot_dsi) == (False, True)
     assert "only default.gcd present: served on DSi and 3DS" in f.notes
+    assert f.warnings == (
+        "partial ntrboot set: default.gcd without boot9strap_ntr.firm, it is served on DSi and 3DS",
+    )
+
+
+def test_ntrboot_complete_and_absent_sets_do_not_warn(tmp_path: Path) -> None:
+    assert select_features(tmp_path, require_wrfuxxed=False, require_ntrboot=False).warnings == ()
+    _put(tmp_path, "ntrboot/boot9strap_ntr.firm")
+    _put(tmp_path, "ntrboot/default.gcd")
+    assert select_features(tmp_path, require_wrfuxxed=False, require_ntrboot=False).warnings == ()
 
 
 def test_required_wrfuxxed_absent_errors(tmp_path: Path) -> None:
