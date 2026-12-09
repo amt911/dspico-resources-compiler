@@ -9,41 +9,73 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
-  shellcheck:
-    name: shellcheck
+  # ruff, ruff format, mypy --strict, pytest with coverage (80 % total, 90 % per core file).
+  # Includes the launcher tests (tests/launchers: build.sh with a fake engine).
+  unit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # --severity=warning: verified 0 findings locally at that level (the only default-level
-      # finding is an info-level SC1091 for a script sourced only inside the container). Blocking.
-      - run: shellcheck --severity=warning build_resources.sh compile_resources.sh
+      - run: scripts/gate.sh unit
 
-  hadolint:
-    name: hadolint (Dockerfile)
+  # build.ps1 tests and PSScriptAnalyzer in the pinned PowerShell image (needs network).
+  pwsh:
     runs-on: ubuntu-latest
-    # Advisory: verified locally with `docker run hadolint/hadolint < Dockerfile` — it reports
-    # pre-existing style findings (unpinned apt versions, USER ending as root, consecutive RUN).
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
-      - uses: hadolint/hadolint-action@v3.1.0
-        with:
-          dockerfile: Dockerfile
+      - run: scripts/gate.sh pwsh
 
-  sast:
-    name: SAST (Semgrep)
-    runs-on: ubuntu-latest
-    # Advisory: not currently blocking, to avoid turning main red on a still-evolving ruleset.
-    continue-on-error: true
+  # build.ps1 on a real Windows runner, with a fake docker.cmd that records its arguments.
+  # Both PowerShells: pwsh 7.x and Windows PowerShell 5.1 (build.ps1 has 5.1-specific code).
+  windows-smoke:
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: pip install semgrep
-      # NOTE: the "p/bash" registry shorthand 404s as of writing; "r/bash" is the ruleset that
-      # actually resolves and covers the same bash-specific checks. Verified 0 findings locally.
-      - run: >-
-          semgrep scan --disable-version-check --metrics=off
-          --config r/bash
+      - name: build.ps1 smoke (pwsh 7.x)
+        shell: pwsh
+        run: ./tests/launchers/windows_smoke.ps1
+      - name: build.ps1 smoke (Windows PowerShell 5.1)
+        shell: powershell
+        run: ./tests/launchers/windows_smoke.ps1
+
+  # The app image builds and starts on both architectures.
+  image:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    name: image (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --target app -t dspico-app:ci .
+      - run: docker run --rm dspico-app:ci --help
+      - name: Toolchain is present and runs as an arbitrary user
+        run: >-
+          docker run --rm --user 4321 --entrypoint sh dspico-app:ci -c
+          'arm-none-eabi-gcc --version && test -x "$DLDITOOL"'
+
+  # Real build against stub inputs: clones upstream, needs network, takes minutes.
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/gate.sh integration
+
+  # Advisory until the baseline is confirmed on a runner (local score 83 %, floor 60 %).
+  mutation:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/gate.sh mutation

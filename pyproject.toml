@@ -1,0 +1,56 @@
+# Tool configuration only: the runtime package has no dependencies (stdlib only).
+
+[tool.pytest.ini_options]
+addopts = "-p no:cacheprovider --strict-markers -m 'not network'"
+testpaths = ["tests"]
+markers = ["network: needs real network access (deselected by default)"]
+
+[tool.coverage.run]
+source = ["dspico_build"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+# runner.py is the one subprocess seam: every command is a list (no shell) built by the pipeline
+# from pinned lock data, never from user input.
+"dspico_build/runner.py" = ["S603"]
+"tests/**" = ["S101", "S603", "S607"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["dspico_build", "tests"]
+
+[tool.mutmut]
+# Core logic only; the launchers and the Dockerfile are covered by their own suites.
+source_paths = [
+    "dspico_build/inputs.py",
+    "dspico_build/lock.py",
+    "dspico_build/outputs.py",
+    "dspico_build/sources.py",
+    "dspico_build/steps/",
+]
+also_copy = ["dspico_build/", "components.lock.json"]
+# mutmut injects its own imports into the mutated files, which this one test forbids by design.
+pytest_add_cli_args = ["--deselect", "tests/test_package.py::test_runtime_imports_stdlib_only"]
+pytest_add_cli_args_test_selection = [
+    "tests/steps",
+    "tests/test_cli.py",
+    "tests/test_inputs.py",
+    "tests/test_lock.py",
+    "tests/test_outputs.py",
+    "tests/test_package.py",
+    "tests/test_pipeline.py",
+    "tests/test_runner.py",
+    "tests/test_sources.py",
+]

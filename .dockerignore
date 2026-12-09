@@ -1,5 +1,14 @@
 inputs
 outputs
 *.pyc
-__pycache__
+**/__pycache__
 .git
+.venv
+mutants
+graphify-out
+.coverage
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.hypothesis
+*.egg-info
