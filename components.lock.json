@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "components": [
+    {
+      "name": "dldi",
+      "url": "https://github.com/LNH-team/dspico-dldi",
+      "branch": "develop",
+      "commit": "8ba45f65690bc40d9279e663e1d89ca806451cc1"
+    },
+    {
+      "name": "bootloader",
+      "url": "https://github.com/LNH-team/dspico-bootloader",
+      "branch": "develop",
+      "commit": "29671d041fe2e497f8c39bae562e98d955afdbc5"
+    },
+    {
+      "name": "wrfuxxed",
+      "url": "https://github.com/LNH-team/dspico-wrfuxxed",
+      "branch": "develop",
+      "commit": "25e7d47f1854f367a902af6a15ed17edb262339f"
+    },
+    {
+      "name": "pico-loader",
+      "url": "https://github.com/LNH-team/pico-loader",
+      "branch": "develop",
+      "commit": "b9f923e59ddced0528e3bd4e2c4f7e00f69b4d60"
+    },
+    {
+      "name": "pico-launcher",
+      "url": "https://github.com/LNH-team/pico-launcher",
+      "branch": "develop",
+      "commit": "dc64a34cabe26a9ac12d5592ada2d729cdfc6328"
+    },
+    {
+      "name": "encryptor",
+      "url": "https://github.com/Gericom/DSRomEncryptor",
+      "branch": "develop",
+      "commit": "f44682e79a5657dec62682ef80649506f561f00e"
+    },
+    {
+      "name": "firm-to-nds",
+      "url": "https://github.com/amt911/firm-to-nds",
+      "branch": "main",
+      "commit": "375bb03812fcb7613ee94441cef475a95dcf5b4c"
+    },
+    {
+      "name": "firmware",
+      "url": "https://github.com/edo9300/dspico-firmware",
+      "branch": "develop",
+      "commit": "3818a427a3932f7345295cf022a2f606a4c40f33"
+    }
+  ]
+}
