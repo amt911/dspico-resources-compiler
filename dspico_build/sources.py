@@ -9,12 +9,33 @@ from dspico_build.runner import Runner
 
 
 def _update_mirror(component: Component, mirror: Path, runner: Runner) -> None:
+    if mirror.exists():
+        # --git-dir (not -C) so a parent repository can never make a broken mirror look valid.
+        intact = runner.run(
+            ["git", "--git-dir", str(mirror), "rev-parse", "--git-dir"], check=False
+        )
+        if intact.returncode != 0:
+            shutil.rmtree(mirror)
     if not mirror.exists():
-        runner.run(["git", "clone", "--bare", component.url, str(mirror)])
+        # Clone beside the mirror and rename on success: an interrupted clone never leaves a
+        # half-created `<name>.git` behind.
+        partial = mirror.with_name(f"{mirror.name}.tmp")
+        if partial.exists():
+            shutil.rmtree(partial)
+        runner.run(["git", "clone", "--bare", component.url, str(partial)])
+        partial.rename(mirror)
     git = ["git", "-C", str(mirror)]
     by_sha = runner.run([*git, "fetch", "origin", component.commit], check=False)
     if by_sha.returncode != 0:
-        runner.run([*git, "fetch", "origin", "+refs/heads/*:refs/heads/*"])
+        runner.run(
+            [
+                *git,
+                "fetch",
+                "origin",
+                "+refs/heads/*:refs/heads/*",
+                "+refs/tags/*:refs/tags/*",
+            ]
+        )
     present = runner.run([*git, "cat-file", "-e", f"{component.commit}^{{commit}}"], check=False)
     if present.returncode != 0:
         raise BuildError(

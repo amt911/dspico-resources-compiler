@@ -100,6 +100,7 @@ def test_missing_commit_errors_with_update_lock_hint(
 
 def test_fetch_by_sha_falls_back_to_full_fetch(tmp_path: Path) -> None:
     mirror = tmp_path / "cache" / "comp.git"
+    mirror.mkdir(parents=True)
     work = tmp_path / "work"
     runner = FakeRunner()
     runner.on(("git", "-C", str(mirror), "fetch", "origin", SHA), returncode=1)
@@ -113,11 +114,12 @@ def test_fetch_by_sha_falls_back_to_full_fetch(tmp_path: Path) -> None:
         "fetch",
         "origin",
         "+refs/heads/*:refs/heads/*",
+        "+refs/tags/*:refs/tags/*",
     ) in cmds
-    assert ("git", "clone", "--bare", "https://x/y", str(mirror)) in cmds
 
 
 def test_wrong_head_after_checkout_errors(tmp_path: Path) -> None:
+    (tmp_path / "cache" / "comp.git").mkdir(parents=True)
     runner = FakeRunner()
     runner.on(("git", "-C", str(tmp_path / "work" / "comp"), "rev-parse"), stdout="c" * 40)
     with pytest.raises(BuildError, match="HEAD"):
@@ -130,6 +132,7 @@ def test_wrong_head_after_checkout_errors(tmp_path: Path) -> None:
 
 
 def test_submodules_flag_updates_submodules(tmp_path: Path) -> None:
+    (tmp_path / "cache" / "comp.git").mkdir(parents=True)
     runner = FakeRunner()
     dest = tmp_path / "work" / "comp"
     runner.on(("git", "-C", str(dest), "rev-parse"), stdout=SHA)
@@ -143,3 +146,22 @@ def test_submodules_flag_updates_submodules(tmp_path: Path) -> None:
     assert ("git", "-C", str(dest), "submodule", "update", "--init", "--recursive") in [
         c[0] for c in runner.calls
     ]
+
+
+def test_half_created_mirror_is_recloned(tmp_path: Path, upstream: tuple[Path, str, str]) -> None:
+    repo, first, _ = upstream
+    cache = tmp_path / "cache"
+    (cache / "comp.git").mkdir(parents=True)
+    dest = checkout(_component(repo, first), cache, tmp_path / "work", SubprocessRunner())
+    assert (dest / "f.txt").read_text() == "one"
+
+
+def test_stale_tmp_clone_is_removed_first(tmp_path: Path, upstream: tuple[Path, str, str]) -> None:
+    repo, first, _ = upstream
+    cache = tmp_path / "cache"
+    stale = cache / "comp.git.tmp"
+    stale.mkdir(parents=True)
+    (stale / "junk").write_text("x")
+    checkout(_component(repo, first), cache, tmp_path / "work", SubprocessRunner())
+    assert not stale.exists()
+    assert (cache / "comp.git").is_dir()
