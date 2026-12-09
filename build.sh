@@ -102,17 +102,31 @@ lock_mode=ro
 [ "${1:-}" = update-lock ] && lock_mode=rw
 
 host_os=$(uname -s)
-set -- "$@" run --rm
+# --init: tini is PID 1 and forwards SIGTERM (docker stop, Ctrl-C), so the pipeline cleans up.
+set -- "$@" run --rm --init
 if [ -t 0 ] && [ -t 1 ]; then
 	set -- "$@" -it
 fi
 if [ "$is_podman" = 1 ]; then
 	set -- "$@" --userns=keep-id
 elif [ "$host_os" = Linux ]; then
-	case $(uname -r | tr '[:upper:]' '[:lower:]') in
-	*microsoft*) ;; # WSL: Docker Desktop's VM maps ownership itself
-	*) set -- "$@" --user "$(id -u):$(id -g)" ;;
-	esac
+	# Decide on the engine, not the kernel (WSL can run Docker Desktop or a native docker-ce).
+	# Docker Desktop maps ownership itself and rootless docker's container root is the host user:
+	# both get no --user. Any other engine on Linux/WSL runs as root unless told otherwise.
+	engine_os=$("$engine" info --format '{{.OperatingSystem}}' 2>/dev/null) && info_os_ok=1 || info_os_ok=0
+	engine_sec=$("$engine" info --format '{{.SecurityOptions}}' 2>/dev/null) && info_sec_ok=1 || info_sec_ok=0
+	if [ "$info_os_ok" = 1 ] && [ "$info_sec_ok" = 1 ]; then
+		case "$engine_os $engine_sec" in
+		*"Docker Desktop"* | *rootless*) ;;
+		*) set -- "$@" --user "$(id -u):$(id -g)" ;;
+		esac
+	else
+		# "docker info" failed: fall back to the kernel rule (WSL is assumed to be Docker Desktop).
+		case $(uname -r | tr '[:upper:]' '[:lower:]') in
+		*microsoft*) ;;
+		*) set -- "$@" --user "$(id -u):$(id -g)" ;;
+		esac
+	fi
 fi
 set -- "$@" -v "$inputs:/inputs:ro${relabel:+,$relabel}"
 set -- "$@" -v "$outputs:/outputs${relabel:+:$relabel}"

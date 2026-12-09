@@ -177,9 +177,25 @@ if ($lockRelabel) { $lockMount += ",$lockRelabel" }
 $runArgs = New-Object System.Collections.Generic.List[string]
 $runArgs.Add('run')
 $runArgs.Add('--rm')
+$runArgs.Add('--init') # tini is PID 1 and forwards SIGTERM (docker stop, Ctrl-C), so the pipeline cleans up
 if (-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) { $runArgs.Add('-it') }
 
-# Windows (Docker Desktop's VM maps ownership itself) and WSL never get a user flag.
+# One "docker info --format" answer, or $null when the engine does not give one.
+function Get-EngineInfo([string]$Format) {
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue' # 5.1 turns a native command's stderr into a terminating error
+    try {
+        $text = (& $Engine info --format $Format 2>$null | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0) { return $null }
+        return $text
+    }
+    finally { $ErrorActionPreference = $saved }
+}
+
+# Windows (Docker Desktop's VM maps ownership itself) never gets a user flag. On Linux and WSL the
+# engine decides, not the kernel (WSL can run Docker Desktop or a native docker-ce): Docker Desktop
+# maps ownership itself and rootless docker's container root is the host user, so both get no
+# --user; any other engine runs as root unless told otherwise.
 $onWindows = Test-OnWindows
 if ($isPodman) {
     $runArgs.Add('--userns=keep-id')
@@ -187,9 +203,20 @@ if ($isPodman) {
 elseif (-not $onWindows -and (Test-Command 'uname')) {
     $hostOs = (& uname -s).Trim()
     $release = (& uname -r).Trim().ToLowerInvariant()
-    if ($hostOs -eq 'Linux' -and -not $release.Contains('microsoft')) {
-        $runArgs.Add('--user')
-        $runArgs.Add("$(& id -u):$(& id -g)")
+    if ($hostOs -eq 'Linux') {
+        $engineOs = Get-EngineInfo '{{.OperatingSystem}}'
+        $engineSec = Get-EngineInfo '{{.SecurityOptions}}'
+        if (($null -ne $engineOs) -and ($null -ne $engineSec)) {
+            $mapsItself = "$engineOs $engineSec" -match 'Docker Desktop|rootless'
+        }
+        else {
+            # "docker info" failed: fall back to the kernel rule (WSL is assumed to be Docker Desktop).
+            $mapsItself = $release.Contains('microsoft')
+        }
+        if (-not $mapsItself) {
+            $runArgs.Add('--user')
+            $runArgs.Add("$(& id -u):$(& id -g)")
+        }
     }
 }
 $runArgs.Add('-v'); $runArgs.Add($inputsMount)

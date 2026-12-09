@@ -4,6 +4,9 @@
 #   FAKE_VERSION    answer to "--version" (default depends on the name it is called by)
 #   FAKE_BUILD_RC   exit code of "build" (default 0)
 #   FAKE_RC         exit code of "run" (default 0)
+#   FAKE_INFO_OS    answer to "info --format {{.OperatingSystem}}" (default "Debian GNU/Linux 12")
+#   FAKE_INFO_SEC   answer to "info --format {{.SecurityOptions}}" (default a rootful seccomp list)
+#   FAKE_INFO_RC    exit code of "info" (default 0; non-zero prints nothing)
 name=$(basename "$0")
 if [ -n "${FAKE_LOG:-}" ]; then
 	{
@@ -28,5 +31,12 @@ build)
 	;;
 run)
 	exit "${FAKE_RC:-0}"
+	;;
+info)
+	[ "${FAKE_INFO_RC:-0}" = 0 ] || exit "$FAKE_INFO_RC"
+	case "$*" in
+	*OperatingSystem*) echo "${FAKE_INFO_OS-Debian GNU/Linux 12}" ;;
+	*SecurityOptions*) echo "${FAKE_INFO_SEC-[name=seccomp,profile=builtin]}" ;;
+	esac
 	;;
 esac

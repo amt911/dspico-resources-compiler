@@ -52,7 +52,7 @@ function Invoke-Launcher($L, [string[]]$Arguments = @(), [hashtable]$Env = @{}, 
         DSPICO_INPUTS = $L.Inputs; DSPICO_OUTPUTS = $L.Outputs
     }
     foreach ($k in $Env.Keys) { $vars[$k] = $Env[$k] }
-    $names = @($vars.Keys) + @('DSPICO_ENGINE', 'DSPICO_SELINUX_PATH', 'ENABLE_WRFUXXED', 'ENABLE_NTRBOOT', 'FAKE_RC', 'FAKE_BUILD_RC', 'FAKE_VERSION') | Select-Object -Unique
+    $names = @($vars.Keys) + @('DSPICO_ENGINE', 'DSPICO_SELINUX_PATH', 'ENABLE_WRFUXXED', 'ENABLE_NTRBOOT', 'FAKE_RC', 'FAKE_BUILD_RC', 'FAKE_VERSION', 'FAKE_INFO_OS', 'FAKE_INFO_SEC', 'FAKE_INFO_RC') | Select-Object -Unique
     $saved = @{}
     foreach ($n in $names) { $saved[$n] = [Environment]::GetEnvironmentVariable($n) }
     Push-Location $(if ($Cwd) { $Cwd } else { $L.Tmp })
@@ -176,8 +176,71 @@ function Test-MacosDockerSetsNoUserFlag {
 function Test-WslDockerDesktopSetsNoUserFlag {
     $l = New-Launcher
     Set-FakeUname $l 'Linux' '5.15.90.1-microsoft-standard-WSL2'
-    $run = Get-Call (Invoke-Launcher $l @('--', 'verify-inputs')) 'run'
+    $run = Get-Call (Invoke-Launcher $l @('--', 'verify-inputs') @{ FAKE_INFO_OS = 'Docker Desktop' }) 'run'
     Assert-True (-not ($run -contains '--user')) '--user must be absent'
+    Remove-Launcher $l
+}
+
+function Test-WslNativeDockerCeMapsUser {
+    $l = New-Launcher
+    Set-FakeUname $l 'Linux' '5.15.90.1-microsoft-standard-WSL2'
+    $run = Get-Call (Invoke-Launcher $l @('--', 'verify-inputs') @{ FAKE_INFO_OS = 'Ubuntu 22.04.4 LTS' }) 'run'
+    $uid = (& id -u); $gid = (& id -g)
+    Assert-Equal $run[([array]::IndexOf($run, '--user') + 1)] "${uid}:${gid}" '--user value'
+    Remove-Launcher $l
+}
+
+function Test-DockerDesktopEngineOnLinuxSetsNoUserFlag {
+    $l = New-Launcher
+    $run = Get-Call (Invoke-Launcher $l @('--', 'verify-inputs') @{ FAKE_INFO_OS = 'Docker Desktop' }) 'run'
+    Assert-True (-not ($run -contains '--user')) '--user must be absent'
+    Remove-Launcher $l
+}
+
+function Test-RootlessDockerSetsNoUserFlag {
+    foreach ($kernel in '6.1.0', '5.15.90.1-microsoft-standard-WSL2') {
+        $l = New-Launcher
+        Set-FakeUname $l 'Linux' $kernel
+        $run = Get-Call (Invoke-Launcher $l @('--', 'verify-inputs') @{ FAKE_INFO_SEC = '[name=seccomp,profile=builtin name=rootless]' }) 'run'
+        Assert-True (-not ($run -contains '--user')) "--user must be absent on $kernel"
+        Remove-Launcher $l
+    }
+}
+
+function Test-EngineIsAskedForItsOsAndSecurityOptions {
+    $l = New-Launcher
+    $r = Invoke-Launcher $l @('--', 'verify-inputs')
+    $asked = @($r.Calls | Where-Object { $_.Count -ge 2 -and $_[1] -eq 'info' } | ForEach-Object { $_ -join ' ' })
+    Assert-True (@($asked | Where-Object { $_ -match 'OperatingSystem' }).Count -gt 0) 'OperatingSystem not asked'
+    Assert-True (@($asked | Where-Object { $_ -match 'SecurityOptions' }).Count -gt 0) 'SecurityOptions not asked'
+    Remove-Launcher $l
+}
+
+function Test-InfoFailureFallsBackToTheKernelRule {
+    $l = New-Launcher
+    Set-FakeUname $l 'Linux' '6.1.0'
+    $run = Get-Call (Invoke-Launcher $l @('--', 'verify-inputs') @{ FAKE_INFO_RC = '1' }) 'run'
+    Assert-True ($run -contains '--user') '--user expected on a plain Linux kernel'
+    Remove-Launcher $l
+    $l = New-Launcher
+    Set-FakeUname $l 'Linux' '5.15.90.1-microsoft-standard-WSL2'
+    $run = Get-Call (Invoke-Launcher $l @('--', 'verify-inputs') @{ FAKE_INFO_RC = '1' }) 'run'
+    Assert-True (-not ($run -contains '--user')) '--user must be absent on WSL when info fails'
+    Remove-Launcher $l
+}
+
+function Test-RunUsesInitSoSigtermReachesThePipeline {
+    $l = New-Launcher
+    Assert-True ((Get-Call (Invoke-Launcher $l @('--', 'build')) 'run') -contains '--init') '--init missing'
+    Remove-Launcher $l
+    $l = New-Launcher @('podman')
+    Assert-True ((Get-Call (Invoke-Launcher $l @('--', 'build')) 'run') -contains '--init') '--init missing (podman)'
+    Remove-Launcher $l
+}
+
+function Test-TestSubcommandHasNoInit {
+    $l = New-Launcher
+    Assert-True (-not ((Get-Call (Invoke-Launcher $l @('test')) 'run') -contains '--init')) '--init must be absent'
     Remove-Launcher $l
 }
 

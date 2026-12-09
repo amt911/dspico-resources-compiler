@@ -155,8 +155,72 @@ def test_macos_docker_sets_no_user_flag(launcher: Launcher) -> None:
 
 def test_wsl_docker_desktop_sets_no_user_flag(launcher: Launcher) -> None:
     launcher.fake_uname("Linux", "5.15.90.1-microsoft-standard-WSL2")
-    run = launcher.run("--", "verify-inputs").call("run")
+    run = launcher.run("--", "verify-inputs", FAKE_INFO_OS="Docker Desktop").call("run")
     assert "--user" not in run
+
+
+WSL_KERNEL = "5.15.90.1-microsoft-standard-WSL2"
+ROOTLESS = "[name=seccomp,profile=builtin name=rootless]"
+
+
+def _user_flag(run: list[str]) -> str | None:
+    return run[run.index("--user") + 1] if "--user" in run else None
+
+
+def test_wsl_native_docker_ce_maps_user(launcher: Launcher) -> None:
+    launcher.fake_uname("Linux", WSL_KERNEL)
+    run = launcher.run("--", "verify-inputs", FAKE_INFO_OS="Ubuntu 22.04.4 LTS").call("run")
+    assert _user_flag(run) == f"{os.getuid()}:{os.getgid()}"
+
+
+@pytest.mark.parametrize("kernel", ["6.1.0", WSL_KERNEL])
+def test_docker_desktop_engine_sets_no_user_flag(launcher: Launcher, kernel: str) -> None:
+    launcher.fake_uname("Linux", kernel)
+    run = launcher.run("--", "verify-inputs", FAKE_INFO_OS="Docker Desktop").call("run")
+    assert "--user" not in run
+
+
+@pytest.mark.parametrize("kernel", ["6.1.0", WSL_KERNEL])
+def test_rootless_docker_sets_no_user_flag(launcher: Launcher, kernel: str) -> None:
+    launcher.fake_uname("Linux", kernel)
+    run = launcher.run("--", "verify-inputs", FAKE_INFO_SEC=ROOTLESS).call("run")
+    assert "--user" not in run
+
+
+def test_engine_is_asked_for_its_os_and_security_options(launcher: Launcher) -> None:
+    result = launcher.run("--", "verify-inputs")
+    asked = [" ".join(c[1:]) for c in result.calls if c[1:2] == ["info"]]
+    assert any("{{.OperatingSystem}}" in a for a in asked)
+    assert any("{{.SecurityOptions}}" in a for a in asked)
+
+
+def test_info_failure_falls_back_to_the_kernel_rule(launcher: Launcher) -> None:
+    launcher.fake_uname("Linux", "6.1.0")
+    run = launcher.run("--", "verify-inputs", FAKE_INFO_RC="1").call("run")
+    assert _user_flag(run) == f"{os.getuid()}:{os.getgid()}"
+    wsl_dir = launcher.tmp / "wsl-case"
+    wsl_dir.mkdir()
+    wsl = Launcher(wsl_dir)
+    wsl.fake_uname("Linux", WSL_KERNEL)
+    assert "--user" not in wsl.run("--", "verify-inputs", FAKE_INFO_RC="1").call("run")
+
+
+def test_macos_ignores_engine_info(launcher: Launcher) -> None:
+    launcher.fake_uname("Darwin", "23.0.0")
+    result = launcher.run("--", "verify-inputs", FAKE_INFO_OS="Ubuntu")
+    assert "--user" not in result.call("run")
+
+
+def test_run_uses_init_so_sigterm_reaches_the_pipeline(launcher: Launcher) -> None:
+    assert "--init" in launcher.run("--", "build").call("run")
+
+
+def test_podman_run_uses_init_too(tmp_path: Path) -> None:
+    assert "--init" in Launcher(tmp_path, engines=("podman",)).run("--", "build").call("run")
+
+
+def test_test_subcommand_has_no_init(launcher: Launcher) -> None:
+    assert "--init" not in launcher.run("test").call("run")
 
 
 def test_wsl_podman_still_uses_keep_id(tmp_path: Path) -> None:
