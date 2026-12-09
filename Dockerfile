@@ -12,6 +12,10 @@ RUN apt-get update \
 
 FROM base AS test
 
+RUN apt-get update \
+	 && apt-get install -y --no-install-recommends shellcheck \
+	 && rm -rf /var/lib/apt/lists/*
+
 COPY requirements-test.txt /tmp/requirements-test.txt
 RUN python3 -m venv /opt/venv \
 	 && /opt/venv/bin/pip install --no-cache-dir -r /tmp/requirements-test.txt
