@@ -25,8 +25,6 @@ FROM base AS toolchain
 
 ARG TARGETARCH
 ARG DOTNET_VERSION=9.0.321
-ARG DOTNET_SHA512_AMD64=612bae8e90be6e69b65b904647b88a28d0d8c4d79ed4b208d9fdfa61ab34be57e6fd018ab46c3897dc08aad203380130e6af3e748f742a09aa11f8f189cab7e8
-ARG DOTNET_SHA512_ARM64=5b47e5f85c5841d1d189a264e133860d74307f48537232a03ac3bd39d2ba41413a87bf27d7a74579e175d7456932c0841718103d69e1ebcf6539cf463c0f14ef
 
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends \
@@ -45,8 +43,8 @@ RUN apt-get update \
 RUN set -eux; \
 	arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
 	case "$arch" in \
-		amd64) wf_arch=x86_64; dn_arch=x64; dn_sha="$DOTNET_SHA512_AMD64" ;; \
-		arm64) wf_arch=aarch64; dn_arch=arm64; dn_sha="$DOTNET_SHA512_ARM64" ;; \
+		amd64) wf_arch=x86_64; dn_arch=x64; dn_sha=612bae8e90be6e69b65b904647b88a28d0d8c4d79ed4b208d9fdfa61ab34be57e6fd018ab46c3897dc08aad203380130e6af3e748f742a09aa11f8f189cab7e8 ;; \
+		arm64) wf_arch=aarch64; dn_arch=arm64; dn_sha=5b47e5f85c5841d1d189a264e133860d74307f48537232a03ac3bd39d2ba41413a87bf27d7a74579e175d7456932c0841718103d69e1ebcf6539cf463c0f14ef ;; \
 		*) echo "unsupported architecture: $arch" >&2; exit 1 ;; \
 	esac; \
 	echo "$wf_arch" > /tmp/wf_arch; \
@@ -71,12 +69,11 @@ RUN set -eux; \
 RUN /opt/wonderful/bin/wf-pacman -Syu --noconfirm wf-tools
 RUN bash -c "source /opt/wonderful/bin/wf-env && wf-config repo enable blocksds"
 RUN bash -c "source /opt/wonderful/bin/wf-env && wf-pacman -Syu --noconfirm"
-RUN bash -c "source /opt/wonderful/bin/wf-env && wf-pacman -S --noconfirm blocksds-toolchain toolchain-llvm-teak-llvm"
+# Same layer: drop the package cache, then prove the tree is world-readable (the runtime UID is arbitrary).
+RUN bash -c "source /opt/wonderful/bin/wf-env && wf-pacman -S --noconfirm blocksds-toolchain toolchain-llvm-teak-llvm && rm -rf /opt/wonderful/pacman/cache/* && test -z \"\$(find /opt/wonderful ! -perm -o+r -print -quit)\""
 
-# The runtime user is arbitrary: everything the build reads must be world-readable.
 USER root
 RUN ln -sfn /opt/wonderful/thirdparty/blocksds /opt/blocksds \
-	&& chmod -R a+rX /opt/wonderful \
 	&& echo '. /opt/wonderful/bin/wf-env' > /etc/profile.d/wonderful.sh \
 	&& chmod 0644 /etc/profile.d/wonderful.sh
 
@@ -99,10 +96,9 @@ ENV HOME=/tmp/home \
 RUN mkdir -p /tmp/home /work /cache \
 	&& chmod 1777 /tmp/home /work /cache
 
-COPY dspico_build /opt/dspico/dspico_build
-COPY components.lock.json /opt/dspico/components.lock.json
-RUN chmod -R a+rX /opt/dspico \
-	&& { wf-pacman -Q; dotnet --version; arm-none-eabi-gcc --version | head -1; } > /etc/dspico-toolchain.txt
+COPY --chmod=a+rX dspico_build /opt/dspico/dspico_build
+COPY --chmod=a+rX components.lock.json /opt/dspico/components.lock.json
+RUN { wf-pacman -Q; dotnet --version; arm-none-eabi-gcc --version | head -1; } > /etc/dspico-toolchain.txt
 
 WORKDIR /work
 ENTRYPOINT ["python3", "-m", "dspico_build"]

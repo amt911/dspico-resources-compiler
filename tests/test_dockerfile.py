@@ -34,9 +34,30 @@ def test_stage_graph_and_last_stage_is_app() -> None:
 
 
 def test_dotnet_hashes_match_constraints() -> None:
-    assert X64_SHA512 in DOCKERFILE
-    assert ARM64_SHA512 in DOCKERFILE
+    assert re.search(rf"amd64\)[^\n]*{X64_SHA512}", DOCKERFILE)
+    assert re.search(rf"arm64\)[^\n]*{ARM64_SHA512}", DOCKERFILE)
     assert "sha512sum -c" in DOCKERFILE
+
+
+def test_dotnet_hashes_are_not_overridable() -> None:
+    assert not re.search(r"^ARG\s+\w*SHA512", DOCKERFILE, re.MULTILINE)
+
+
+def test_layer_hygiene_no_recursive_chmod_or_chown_layers() -> None:
+    runs = re.findall(r"^RUN\s+((?:.*\\\n)*.*)$", DOCKERFILE, re.MULTILINE)
+    offenders = [r for r in runs if re.search(r"\b(chmod|chown)\s+-R\b", r) and "useradd" not in r]
+    assert offenders == []
+
+
+def test_pacman_cache_cleared_in_install_layer() -> None:
+    install = [
+        line
+        for line in DOCKERFILE.splitlines()
+        if "blocksds-toolchain toolchain-llvm-teak-llvm" in line
+    ]
+    assert len(install) == 1
+    assert "pacman/cache" in install[0] or "-Scc" in install[0]
+    assert "find /opt/wonderful ! -perm -o+r" in install[0]
 
 
 def test_app_entrypoint_and_env() -> None:
