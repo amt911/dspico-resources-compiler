@@ -1,0 +1,115 @@
+#!/bin/sh
+# Integration cases: the REAL ./build.sh against the built app image, stub inputs only.
+# Host-side POSIX sh. Needs a container engine; the last case also needs network and takes minutes
+# (real upstream clones plus the DLDI and bootloader builds). Never reads the repo's inputs/.
+# Usage: tests/integration/run.sh      (prints PASS/FAIL per case, exits 1 on any FAIL)
+set -u
+
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT INT TERM
+failures=0
+
+fail() {
+	echo "FAIL $1: $2"
+	failures=$((failures + 1))
+}
+pass() { echo "PASS $1"; }
+
+# fresh_dirs NAME: new empty inputs/outputs under $tmp, stub blowfish tables in inputs.
+fresh_dirs() {
+	export DSPICO_INPUTS="$tmp/$1/inputs" DSPICO_OUTPUTS="$tmp/$1/outputs"
+	mkdir -p "$DSPICO_INPUTS/blowfish" "$DSPICO_OUTPUTS"
+	head -c 16384 /dev/zero >"$DSPICO_INPUTS/blowfish/biosnds7.rom"
+	head -c 65536 /dev/zero >"$DSPICO_INPUTS/blowfish/biosdsi7.rom"
+	log="$tmp/$1/log"
+}
+
+# run_build ARGS...: runs build.sh, output in $log, exit status in $status.
+run_build() {
+	status=0
+	"$repo/build.sh" "$@" >"$log" 2>&1 || status=$?
+}
+
+has() { grep -q -- "$1" "$log"; }
+
+test_verify_inputs_warns_on_stub_hashes() {
+	name=test_verify_inputs_warns_on_stub_hashes
+	fresh_dirs verify
+	run_build verify-inputs
+	if [ "$status" -ne 0 ]; then
+		fail "$name" "exit $status, expected 0"
+	elif ! has "warning  blowfish/biosnds7.rom: SHA-1" || ! has "warning  blowfish/biosdsi7.rom: SHA-1"; then
+		fail "$name" "expected a SHA-1 warning for both stub tables"
+	else
+		pass "$name"
+	fi
+}
+
+test_wrong_size_bios_fails_loudly() {
+	name=test_wrong_size_bios_fails_loudly
+	fresh_dirs size
+	head -c 100 /dev/zero >"$DSPICO_INPUTS/blowfish/biosnds7.rom"
+	run_build build
+	if [ "$status" -ne 1 ]; then
+		fail "$name" "exit $status, expected 1"
+	elif ! has "ERROR: blowfish/biosnds7.rom: expected 16384 bytes, found 100"; then
+		fail "$name" "message does not name the file and sizes"
+	elif has "\[1/8\]"; then
+		fail "$name" "a build step started despite the bad input"
+	else
+		pass "$name"
+	fi
+}
+
+test_required_ntrboot_without_inputs_fails() {
+	name=test_required_ntrboot_without_inputs_fails
+	fresh_dirs ntrboot
+	run_build build --ntrboot
+	if [ "$status" -ne 1 ]; then
+		fail "$name" "exit $status, expected 1"
+	elif ! has "ERROR: --ntrboot requires"; then
+		fail "$name" "message does not explain the missing ntrboot inputs"
+	else
+		pass "$name"
+	fi
+}
+
+test_build_reaches_encryption_with_stubs() {
+	name=test_build_reaches_encryption_with_stubs
+	fresh_dirs encrypt
+	mkdir -p "$DSPICO_OUTPUTS/dspico"
+	echo previous >"$DSPICO_OUTPUTS/dspico/SENTINEL"
+	run_build build
+	if ! has "\[1/8\] dldi" || ! has "\[2/8\] bootloader" || ! has "\[3/8\] encrypt"; then
+		fail "$name" "steps 1-3 did not all start (exit $status); see the tail below"
+		tail -n 25 "$log"
+		return
+	fi
+	if [ "$status" -ne 0 ]; then
+		# Only the encrypt step or later may fail (a failed run is discarded by the staging
+		# swap, so the DLDI and bootloader results are asserted from the log, not from files).
+		error_line=$(grep -n '^ERROR:' "$log" | head -n 1 | cut -d: -f1)
+		encrypt_line=$(grep -n '\[3/8\] encrypt' "$log" | head -n 1 | cut -d: -f1)
+		if [ -z "$error_line" ] || [ "$error_line" -lt "$encrypt_line" ]; then
+			fail "$name" "exit $status before the encrypt step started"
+			tail -n 25 "$log"
+			return
+		fi
+		if [ "$(cat "$DSPICO_OUTPUTS/dspico/SENTINEL" 2>/dev/null)" != previous ]; then
+			fail "$name" "previous outputs were not left untouched by the failed run"
+			return
+		fi
+	fi
+	pass "$name"
+}
+
+test_verify_inputs_warns_on_stub_hashes
+test_wrong_size_bios_fails_loudly
+test_required_ntrboot_without_inputs_fails
+test_build_reaches_encryption_with_stubs
+
+if [ "$failures" -ne 0 ]; then
+	echo "$failures integration case(s) failed" >&2
+	exit 1
+fi
